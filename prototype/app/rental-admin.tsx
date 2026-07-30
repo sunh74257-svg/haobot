@@ -1,0 +1,501 @@
+"use client";
+
+import {
+  Activity,
+  BadgeDollarSign,
+  Bell,
+  Boxes,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  CircleDollarSign,
+  Clock3,
+  FileText,
+  Gauge,
+  Import,
+  LayoutDashboard,
+  Menu,
+  MoreHorizontal,
+  Package,
+  Pencil,
+  Phone,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  SlidersHorizontal,
+  Unlock,
+  UserRound,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  applyRentalAction,
+  createPrototypeState,
+  filterNumbers,
+  formatDateTime,
+} from "./prototype-state.mjs";
+
+type PageKey = "overview" | "numbers" | "packages" | "rentals";
+
+const menus = [
+  { key: "overview" as PageKey, label: "租赁概览", icon: LayoutDashboard },
+  { key: "numbers" as PageKey, label: "号码池管理", icon: Phone },
+  { key: "packages" as PageKey, label: "套餐管理", icon: Package },
+  { key: "rentals" as PageKey, label: "租赁管理", icon: FileText },
+];
+
+const statusLabel: Record<string, string> = {
+  AVAILABLE: "可租",
+  LOCKED: "锁定中",
+  RENTED: "已租",
+  DISABLED: "已停用",
+  MAINTENANCE: "维护中",
+  PENDING_PAYMENT: "待支付",
+  ACTIVE: "使用中",
+  QUOTA_USED: "次数用完",
+  EXPIRED: "已过期",
+  CANCELLED: "已取消",
+  TERMINATED: "已终止",
+  UNPAID: "未支付",
+  PAID: "已支付",
+  FAILED: "支付失败",
+  REFUNDED: "已退款",
+};
+
+const pageDescription: Record<PageKey, string> = {
+  overview: "实时掌握号码库存、租赁状态与待处理业务",
+  numbers: "维护可租号码、分类价格与当前租赁状态",
+  packages: "配置租期、使用次数与无限次附加费用",
+  rentals: "统一处理订单支付、租期和使用次数",
+};
+
+const money = (value: number) =>
+  `${new Intl.NumberFormat("en-US", { minimumFractionDigits: 2 }).format(value)} U`;
+const dateTime = (value?: string | null) => formatDateTime(value);
+const daysLeft = (value?: string | null) =>
+  value
+    ? Math.max(
+        0,
+        Math.ceil(
+          (new Date(value).getTime() -
+            new Date("2026-07-30T08:25:40Z").getTime()) /
+            86_400_000,
+        ),
+      )
+    : 0;
+
+function StatusPill({ status }: { status: string }) {
+  return (
+    <span className={`status-pill status-${status.toLowerCase()}`}>
+      <i />
+      {statusLabel[status] ?? status}
+    </span>
+  );
+}
+
+function EmptyValue({ children }: { children?: React.ReactNode }) {
+  return <>{children || <span className="muted">—</span>}</>;
+}
+
+export default function RentalAdminPrototype() {
+  const [state, setState] = useState<any>(() => createPrototypeState());
+  const [activePage, setActivePage] = useState<PageKey>("overview");
+  const [openedTabs, setOpenedTabs] = useState<PageKey[]>(["overview"]);
+  const [collapsed, setCollapsed] = useState(false);
+  const [serverTime, setServerTime] = useState("2026-07-30 08:25:40");
+  const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setServerTime((previous) => {
+        const parsed = new Date(`${previous.replace(" ", "T")}Z`);
+        return new Date(parsed.getTime() + 1000)
+          .toISOString()
+          .slice(0, 19)
+          .replace("T", " ");
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(""), 2400);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  const navigate = (key: PageKey) => {
+    setActivePage(key);
+    setOpenedTabs((tabs) => (tabs.includes(key) ? tabs : [...tabs, key]));
+  };
+
+  const closeTab = (key: PageKey) => {
+    if (key === "overview") return;
+    const remaining = openedTabs.filter((item) => item !== key);
+    setOpenedTabs(remaining);
+    if (activePage === key) setActivePage(remaining[remaining.length - 1]);
+  };
+
+  return (
+    <div className={`admin-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark">H</div>
+          {!collapsed && <strong>BOT后台控制</strong>}
+        </div>
+        <div className="sidebar-section-label">{collapsed ? "•••" : "租赁业务"}</div>
+        <nav aria-label="租赁后台菜单">
+          {menus.map(({ key, label, icon: Icon }) => (
+            <button
+              key={key}
+              className={activePage === key ? "active" : ""}
+              onClick={() => navigate(key)}
+              aria-current={activePage === key ? "page" : undefined}
+            >
+              <Icon size={18} strokeWidth={1.8} />
+              {!collapsed && <span>{label}</span>}
+              {!collapsed && activePage === key && <span className="nav-active-dot" />}
+            </button>
+          ))}
+        </nav>
+        {!collapsed && (
+          <div className="sidebar-card">
+            <ShieldCheck size={20} />
+            <div>
+              <strong>原型演示模式</strong>
+              <span>刷新页面可恢复数据</span>
+            </div>
+          </div>
+        )}
+      </aside>
+
+      <div className="workspace">
+        <header className="topbar">
+          <button className="icon-button" onClick={() => setCollapsed(!collapsed)} aria-label="折叠菜单">
+            <Menu size={20} />
+          </button>
+          <div className="topbar-spacer" />
+          <div className="server-time">
+            <Clock3 size={14} />
+            <span>服务器时间(UTC)：{serverTime}</span>
+          </div>
+          <button className="notification" aria-label="通知">
+            <Bell size={18} />
+            <i />
+          </button>
+          <div className="admin-user">
+            <div className="avatar">V</div>
+            <span>vast</span>
+            <ChevronDown size={14} />
+          </div>
+        </header>
+
+        <div className="tabbar">
+          {openedTabs.map((key) => (
+            <button
+              key={key}
+              className={activePage === key ? "active" : ""}
+              onClick={() => setActivePage(key)}
+              data-testid="top-tab"
+            >
+              {menus.find((item) => item.key === key)?.label}
+              {key !== "overview" && (
+                <X
+                  size={13}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    closeTab(key);
+                  }}
+                />
+              )}
+            </button>
+          ))}
+        </div>
+
+        <main className="content">
+          <div className="page-heading">
+            <div>
+              <div className="breadcrumb">号码租赁后台 / {menus.find((item) => item.key === activePage)?.label}</div>
+              <h1>{menus.find((item) => item.key === activePage)?.label}</h1>
+              <p>{pageDescription[activePage]}</p>
+            </div>
+            <button className="ghost-button" onClick={() => setToast("演示数据已刷新")}>
+              <RefreshCw size={15} /> 刷新数据
+            </button>
+          </div>
+
+          {activePage === "overview" && (
+            <OverviewPage state={state} navigate={navigate} />
+          )}
+          {activePage === "numbers" && (
+            <NumbersPage
+              state={state}
+              setState={setState}
+              setToast={setToast}
+              navigate={navigate}
+            />
+          )}
+          {activePage === "packages" && (
+            <PackagesPage state={state} setState={setState} setToast={setToast} />
+          )}
+          {activePage === "rentals" && (
+            <RentalsPage state={state} setState={setState} setToast={setToast} />
+          )}
+        </main>
+      </div>
+      {toast && (
+        <div className="toast">
+          <Check size={17} />
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function OverviewPage({ state, navigate }: { state: any; navigate: (key: PageKey) => void }) {
+  const metrics = [
+    { label: "号码总数", value: state.numbers.length, unit: "个", icon: Boxes, tone: "blue" },
+    { label: "可租号码", value: state.numbers.filter((n: any) => n.status === "AVAILABLE").length, unit: "个", icon: Phone, tone: "green" },
+    { label: "锁定中", value: state.numbers.filter((n: any) => n.status === "LOCKED").length, unit: "个", icon: Clock3, tone: "orange" },
+    { label: "已租号码", value: state.numbers.filter((n: any) => n.status === "RENTED").length, unit: "个", icon: ShieldCheck, tone: "purple" },
+    { label: "7天内到期", value: state.rentals.filter((r: any) => ["ACTIVE", "QUOTA_USED"].includes(r.rentalStatus) && daysLeft(r.endsAt) <= 7).length, unit: "笔", icon: CalendarClock, tone: "red" },
+    { label: "今日成交", value: state.rentals.filter((r: any) => r.paymentStatus === "PAID").reduce((sum: number, r: any) => sum + r.paidAmount, 0), unit: "U", icon: CircleDollarSign, tone: "cyan" },
+  ];
+  const recent = [...state.rentals].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
+  const expiring = state.rentals
+    .filter((r: any) => ["ACTIVE", "QUOTA_USED"].includes(r.rentalStatus))
+    .sort((a: any, b: any) => a.endsAt.localeCompare(b.endsAt))
+    .slice(0, 4);
+
+  return (
+    <>
+      <section className="metrics-grid">
+        {metrics.map(({ label, value, unit, icon: Icon, tone }) => (
+          <article className="metric-card" key={label}>
+            <div className={`metric-icon ${tone}`}><Icon size={20} /></div>
+            <div>
+              <span>{label}</span>
+              <strong>{value.toLocaleString()} <small>{unit}</small></strong>
+            </div>
+          </article>
+        ))}
+      </section>
+      <section className="overview-grid">
+        <article className="panel chart-panel">
+          <PanelHeader title="近7天租赁趋势" subtitle="订单量与成交金额" action="近7天" />
+          <div className="chart-legend"><span><i className="legend-blue" />租赁订单</span><span><i className="legend-green" />成交金额</span></div>
+          <div className="bar-chart">
+            {[36, 52, 44, 68, 56, 82, 74].map((height, index) => (
+              <div className="bar-column" key={index}>
+                <div className="bar-pair">
+                  <i className="bar-orders" style={{ height: `${height}%` }} />
+                  <i className="bar-revenue" style={{ height: `${Math.max(20, height - 12)}%` }} />
+                </div>
+                <span>{`${7 + index}/24`}</span>
+              </div>
+            ))}
+          </div>
+        </article>
+        <article className="panel status-panel">
+          <PanelHeader title="号码状态分布" subtitle="当前号码池" />
+          <div className="donut-wrap">
+            <div className="donut"><span>18<small>号码总量</small></span></div>
+            <div className="donut-list">
+              {[["可租", "10", "green"], ["已租", "4", "blue"], ["锁定", "1", "orange"], ["其他", "3", "gray"]].map(([label, value, color]) => (
+                <div key={label}><span><i className={color} />{label}</span><strong>{value}</strong></div>
+              ))}
+            </div>
+          </div>
+        </article>
+      </section>
+      <section className="overview-grid lower">
+        <article className="panel">
+          <PanelHeader title="最近租赁" subtitle="最新创建的租赁业务" action="查看全部" onAction={() => navigate("rentals")} />
+          <div className="table-wrap compact">
+            <table>
+              <thead><tr><th>业务编号</th><th>号码</th><th>用户</th><th>金额</th><th>状态</th></tr></thead>
+              <tbody>
+                {recent.map((r: any) => {
+                  const number = state.numbers.find((n: any) => n.id === r.numberId);
+                  return <tr key={r.id}><td className="link-cell">{r.rentalNo || r.orderNo.slice(-12)}</td><td className="phone-cell">{number.phoneNumber}</td><td>{r.userName}</td><td className="money-cell">{money(r.payableAmount)}</td><td><StatusPill status={r.rentalStatus} /></td></tr>;
+                })}
+              </tbody>
+            </table>
+          </div>
+        </article>
+        <article className="panel">
+          <PanelHeader title="即将到期" subtitle="优先关注剩余租期" action="查看全部" onAction={() => navigate("rentals")} />
+          <div className="expiry-list">
+            {expiring.map((r: any) => {
+              const number = state.numbers.find((n: any) => n.id === r.numberId);
+              return <div key={r.id}><div className="expiry-icon"><Phone size={17} /></div><div><strong>{number.phoneNumber}</strong><span>{r.userName} · {dateTime(r.endsAt)} 到期</span></div><b>{daysLeft(r.endsAt)}天</b></div>;
+            })}
+          </div>
+        </article>
+      </section>
+    </>
+  );
+}
+
+function PanelHeader({ title, subtitle, action, onAction }: { title: string; subtitle?: string; action?: string; onAction?: () => void }) {
+  return <header className="panel-header"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>{action && <button onClick={onAction}>{action}<span>›</span></button>}</header>;
+}
+
+function NumbersPage({ state, setState, setToast, navigate }: any) {
+  const [keyword, setKeyword] = useState("");
+  const [status, setStatus] = useState("");
+  const [category, setCategory] = useState("");
+  const [applied, setApplied] = useState({ keyword: "", status: "", category: "" });
+  const [dialog, setDialog] = useState<"number" | "import" | "release" | null>(null);
+  const [selected, setSelected] = useState<any>(null);
+  const [reason, setReason] = useState("");
+  const rows = filterNumbers(state.numbers, applied);
+
+  const updateStatus = (number: any, nextStatus: string) => {
+    setState((current: any) => ({ ...current, numbers: current.numbers.map((item: any) => item.id === number.id ? { ...item, status: nextStatus } : item) }));
+    setToast(`号码状态已更新为${statusLabel[nextStatus]}`);
+  };
+
+  return <>
+    <section className="panel filter-panel">
+      <div className="filter-grid">
+        <label><span>号码 / 用户</span><div className="input-with-icon"><Search size={15} /><input aria-label="号码或用户" value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="输入完整号码或用户" /></div></label>
+        <label><span>号码分类</span><select aria-label="号码分类" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">全部分类</option><option value="NO_FOUR">无4号码</option><option value="HAS_FOUR">有4号码</option></select></label>
+        <label><span>号码状态</span><select aria-label="号码状态" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">全部状态</option>{["AVAILABLE","LOCKED","RENTED","DISABLED","MAINTENANCE"].map((s) => <option key={s} value={s}>{statusLabel[s]}</option>)}</select></label>
+        <div className="filter-actions"><button className="primary-button" onClick={() => setApplied({ keyword, status, category })}><Search size={15} />查询</button><button className="plain-button" onClick={() => { setKeyword(""); setStatus(""); setCategory(""); setApplied({ keyword: "", status: "", category: "" }); }}>重置</button></div>
+      </div>
+    </section>
+    <section className="panel table-panel">
+      <div className="table-toolbar"><div><h2>号码列表</h2><p>共 {rows.length} 个号码，价格单位 U</p></div><div><button className="plain-button" onClick={() => setDialog("import")}><Import size={15} />批量导入</button><button className="primary-button" onClick={() => { setSelected(null); setDialog("number"); }}><Plus size={15} />新增号码</button></div></div>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>完整号码</th><th>分类</th><th>状态</th><th>30天 / 60天 / 90天</th><th>当前用户</th><th>租赁时间</th><th>剩余</th><th>出租 / 收益</th><th className="sticky-action">操作</th></tr></thead>
+          <tbody>
+            {rows.map((n: any) => <tr key={n.id}><td className="phone-cell">{n.phoneNumber}</td><td><span className={`category-tag ${n.category === "NO_FOUR" ? "clean" : ""}`}>{n.category === "NO_FOUR" ? "无4" : "有4"}</span></td><td><StatusPill status={n.status} /></td><td className="price-stack"><span>{n.prices[30]}</span><i>/</i><span>{n.prices[60]}</span><i>/</i><span>{n.prices[90]} U</span></td><td><EmptyValue>{n.currentUser}</EmptyValue></td><td><span className="date-stack">{dateTime(n.startedAt)}<small>{dateTime(n.endsAt)}</small></span></td><td>{n.endsAt ? <b className={daysLeft(n.endsAt) <= 3 ? "danger-text" : ""}>{daysLeft(n.endsAt)}天</b> : "—"}</td><td><span className="date-stack">{n.rentalCount} 次<small>{money(n.revenue)}</small></span></td><td className="sticky-action"><div className="row-actions"><button onClick={() => { setSelected(n); setDialog("number"); }} aria-label="编辑号码"><Pencil size={14} /></button>{n.status === "RENTED" ? <button className="danger" onClick={() => { setSelected(n); setReason(""); setDialog("release"); }} aria-label="强制释放"><Unlock size={14} /></button> : <button onClick={() => updateStatus(n, n.status === "DISABLED" ? "AVAILABLE" : "DISABLED")} aria-label={n.status === "DISABLED" ? "启用号码" : "停用号码"}><MoreHorizontal size={14} /></button>}</div></td></tr>)}
+          </tbody>
+        </table>
+      </div>
+      <Pagination total={rows.length} />
+    </section>
+    {dialog === "number" && <NumberDialog selected={selected} onClose={() => setDialog(null)} onSave={(number: any) => { setState((current: any) => selected ? ({ ...current, numbers: current.numbers.map((item: any) => item.id === selected.id ? { ...item, ...number } : item) }) : ({ ...current, numbers: [...current.numbers, { ...number, id: Math.max(...current.numbers.map((n: any) => n.id)) + 1, status: "AVAILABLE", currentUser: null, rentalId: null, startedAt: null, endsAt: null, rentalCount: 0, revenue: 0, createdAt: "2026-07-30T08:25:40Z" }] })); setDialog(null); setToast(selected ? "号码信息已更新" : "号码已添加到号码池"); }} />}
+    {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} existing={state.numbers.map((n: any) => n.phoneNumber)} />}
+    {dialog === "release" && <ConfirmDialog title="强制释放号码" description={`释放 ${selected?.phoneNumber} 后，当前租赁将立即终止。`} reason={reason} setReason={setReason} onClose={() => setDialog(null)} onConfirm={() => { if (!reason.trim()) return; setState((current: any) => applyRentalAction(current, selected.rentalId, { type: "FORCE_RELEASE", reason })); setDialog(null); setToast("号码已强制释放"); navigate("numbers"); }} />}
+  </>;
+}
+
+function NumberDialog({ selected, onClose, onSave }: any) {
+  const [phoneNumber, setPhoneNumber] = useState(selected?.phoneNumber || "+888 ");
+  const [category, setCategory] = useState(selected?.category || "NO_FOUR");
+  const [p30, setP30] = useState(selected?.prices?.[30] || 65);
+  const [p60, setP60] = useState(selected?.prices?.[60] || 130);
+  const [p90, setP90] = useState(selected?.prices?.[90] || 195);
+  const valid = /^\+\d{3}\s\d{4}\s\d{4}$/.test(phoneNumber);
+  return <Modal title={selected ? "编辑号码" : "新增号码"} subtitle="维护号码分类和租期价格" onClose={onClose}><div className="form-grid"><label className="span-2"><span>完整号码</span><input value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="+888 0576 3924" /><small className={valid ? "valid-text" : "danger-text"}>{valid ? "号码格式正确" : "格式示例：+888 0576 3924"}</small></label><label><span>号码分类</span><select value={category} onChange={(e) => setCategory(e.target.value)}><option value="NO_FOUR">无4号码</option><option value="HAS_FOUR">有4号码</option></select></label><div /><label><span>30天价格</span><input type="number" value={p30} onChange={(e) => setP30(Number(e.target.value))} /></label><label><span>60天价格</span><input type="number" value={p60} onChange={(e) => setP60(Number(e.target.value))} /></label><label><span>90天价格</span><input type="number" value={p90} onChange={(e) => setP90(Number(e.target.value))} /></label></div><ModalFooter onClose={onClose} disabled={!valid} onConfirm={() => onSave({ phoneNumber, countryCode: "+888", category, prices: { 30: p30, 60: p60, 90: p90 } })} label={selected ? "保存修改" : "确认新增"} /></Modal>;
+}
+
+function ImportDialog({ onClose, existing }: any) {
+  const [content, setContent] = useState("+888 0123 5678\n+888 0576 3924\ninvalid");
+  const [checked, setChecked] = useState(false);
+  const lines = content.split("\n").map((line) => line.trim()).filter(Boolean);
+  const valid = lines.filter((line) => /^\+\d{3}\s\d{4}\s\d{4}$/.test(line) && !existing.includes(line));
+  const duplicate = lines.filter((line) => existing.includes(line));
+  const invalid = lines.filter((line) => !/^\+\d{3}\s\d{4}\s\d{4}$/.test(line));
+  return <Modal title="批量导入号码" subtitle="每行输入一个完整号码，系统将自动校验" onClose={onClose}><label className="textarea-label"><span>号码内容</span><textarea aria-label="号码内容" rows={8} value={content} onChange={(e) => { setContent(e.target.value); setChecked(false); }} /></label>{checked && <div className="import-result"><div><strong>{valid.length}</strong><span>成功</span></div><div className="warning"><strong>{duplicate.length}</strong><span>重复</span></div><div className="danger"><strong>{invalid.length}</strong><span>格式错误</span></div></div>}<div className="modal-footer"><button className="plain-button" onClick={onClose}>取消</button><button className="primary-button" onClick={() => setChecked(true)}>{checked ? "确认导入" : "开始校验"}</button></div></Modal>;
+}
+
+function PackagesPage({ state, setState, setToast }: any) {
+  const [dialog, setDialog] = useState(false);
+  const [selected, setSelected] = useState<any>(null);
+  return <section className="panel table-panel">
+    <div className="table-toolbar"><div><h2>租赁套餐</h2><p>配置不同租期与使用模式的价格</p></div><button className="primary-button" onClick={() => { setSelected(null); setDialog(true); }}><Plus size={15} />新增套餐</button></div>
+    <div className="package-summary"><div><BadgeDollarSign size={20} /><span>限次套餐<strong>3 个</strong></span></div><div><Activity size={20} /><span>无限次套餐<strong>3 个</strong></span></div><div><Gauge size={20} /><span>当前启用<strong>5 个</strong></span></div></div>
+    <div className="table-wrap"><table><thead><tr><th>排序</th><th>套餐名称</th><th>分类</th><th>租期</th><th>套餐类型</th><th>包含次数</th><th>基础价格</th><th>附加费</th><th>最终售价</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      {state.packages.map((p: any) => { const finalPrice = p.basePrice + (p.mode === "UNLIMITED" ? p.unlimitedExtraFee * (p.durationDays / 30) : 0); return <tr key={p.id}><td><span className="sort-chip">{p.sort}</span></td><td><strong>{p.name}</strong></td><td>{p.category === "ALL" ? "全部号码" : p.category === "NO_FOUR" ? "无4号码" : "有4号码"}</td><td>{p.durationDays} 天</td><td><span className={`mode-tag ${p.mode.toLowerCase()}`}>{p.mode === "LIMITED" ? "限次" : "无限次"}</span></td><td>{p.includedUsageCount == null ? "不限" : `${p.includedUsageCount} 次`}</td><td>{money(p.basePrice)}</td><td>{money(p.unlimitedExtraFee)}</td><td className="money-cell">{money(finalPrice)}</td><td><button className={`switch ${p.enabled ? "on" : ""}`} onClick={() => { setState((current: any) => ({ ...current, packages: current.packages.map((item: any) => item.id === p.id ? { ...item, enabled: !item.enabled } : item) })); setToast(p.enabled ? "套餐已停用" : "套餐已启用"); }}><i /></button></td><td><div className="text-actions"><button onClick={() => { setSelected(p); setDialog(true); }}>编辑</button><button onClick={() => { setSelected({ ...p, id: null, name: `${p.name} 副本` }); setDialog(true); }}>复制</button></div></td></tr>; })}
+    </tbody></table></div>
+    {dialog && <PackageDialog selected={selected} onClose={() => setDialog(false)} onSave={(form: any) => { setState((current: any) => selected?.id ? ({ ...current, packages: current.packages.map((p: any) => p.id === selected.id ? { ...p, ...form } : p) }) : ({ ...current, packages: [...current.packages, { ...form, id: Math.max(...current.packages.map((p: any) => p.id)) + 1, sort: current.packages.length + 1, enabled: true }] })); setDialog(false); setToast(selected?.id ? "套餐配置已更新" : "新套餐已创建"); }} />}
+  </section>;
+}
+
+function PackageDialog({ selected, onClose, onSave }: any) {
+  const [name, setName] = useState(selected?.name || "");
+  const [durationDays, setDuration] = useState(selected?.durationDays || 30);
+  const [mode, setMode] = useState(selected?.mode || "LIMITED");
+  const [count, setCount] = useState(selected?.includedUsageCount || 2);
+  const [basePrice, setBasePrice] = useState(selected?.basePrice || 65);
+  const [fee, setFee] = useState(selected?.unlimitedExtraFee || 10);
+  const finalPrice = basePrice + (mode === "UNLIMITED" ? fee * (durationDays / 30) : 0);
+  return <Modal title={selected?.id ? "编辑套餐" : "新增套餐"} subtitle="价格将在号码租赁时作为默认报价" onClose={onClose}><div className="form-grid"><label className="span-2"><span>套餐名称</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：30天限次（2次）" /></label><label><span>租赁周期</span><select value={durationDays} onChange={(e) => setDuration(Number(e.target.value))}><option value={30}>30 天</option><option value={60}>60 天</option><option value={90}>90 天</option></select></label><label><span>套餐类型</span><select value={mode} onChange={(e) => setMode(e.target.value)}><option value="LIMITED">限次套餐</option><option value="UNLIMITED">无限次套餐</option></select></label>{mode === "LIMITED" ? <label><span>包含次数</span><input type="number" value={count} onChange={(e) => setCount(Number(e.target.value))} /></label> : <label><span>每30天附加费</span><input type="number" value={fee} onChange={(e) => setFee(Number(e.target.value))} /></label>}<label><span>基础价格</span><input type="number" value={basePrice} onChange={(e) => setBasePrice(Number(e.target.value))} /></label></div><div className="price-preview"><span>最终售价</span><strong>{money(finalPrice)}</strong><small>基础价格 {money(basePrice)} {mode === "UNLIMITED" ? `+ 附加费 ${money(fee)} × ${durationDays / 30}个月` : ""}</small></div><ModalFooter onClose={onClose} disabled={!name.trim()} onConfirm={() => onSave({ name, category: "ALL", durationDays, mode, includedUsageCount: mode === "LIMITED" ? count : null, basePrice, unlimitedExtraFee: mode === "UNLIMITED" ? fee : 0 })} label="保存套餐" /></Modal>;
+}
+
+function RentalsPage({ state, setState, setToast }: any) {
+  const [tab, setTab] = useState("all");
+  const [keyword, setKeyword] = useState("");
+  const [selected, setSelected] = useState<any>(null);
+  const [action, setAction] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [duration, setDuration] = useState(30);
+  const [usageDelta, setUsageDelta] = useState(1);
+  const rows = state.rentals.filter((r: any) => {
+    const number = state.numbers.find((n: any) => n.id === r.numberId);
+    const matchTab = tab === "all" || (tab === "pending" && r.rentalStatus === "PENDING_PAYMENT") || (tab === "expiring" && ["ACTIVE", "QUOTA_USED"].includes(r.rentalStatus) && daysLeft(r.endsAt) <= 7);
+    return matchTab && (!keyword || r.orderNo.includes(keyword) || (r.rentalNo || "").includes(keyword) || r.userName.includes(keyword) || number.phoneNumber.includes(keyword));
+  });
+  const actionLabels: Record<string, string> = { CONFIRM_PAYMENT: "人工确认支付", CANCEL: "取消订单", RENEW: "续租", ADJUST_USAGE: "调整使用次数", UPGRADE_UNLIMITED: "升级无限次", TERMINATE: "提前终止" };
+  const successLabels: Record<string, string> = { CONFIRM_PAYMENT: "支付状态已更新为已支付", CANCEL: "待支付订单已取消", RENEW: "租赁到期时间已更新", ADJUST_USAGE: "可用次数已调整", UPGRADE_UNLIMITED: "套餐已升级为无限次", TERMINATE: "租赁已提前终止，号码已释放" };
+  const execute = () => {
+    if (!reason.trim()) return;
+    try {
+      setState((current: any) => applyRentalAction(current, selected.id, { type: action, reason, durationDays: duration, usageDelta }));
+      setSelected((current: any) => ({ ...current }));
+      setToast(successLabels[action!] || "操作成功");
+      setAction(null);
+    } catch (error: any) { setToast(error.message); }
+  };
+  return <>
+    <section className="rental-tabs"><button className={tab === "all" ? "active" : ""} onClick={() => setTab("all")}>全部租赁 <b>{state.rentals.length}</b></button><button className={tab === "pending" ? "active" : ""} onClick={() => setTab("pending")}>待支付 <b>{state.rentals.filter((r: any) => r.rentalStatus === "PENDING_PAYMENT").length}</b></button><button className={tab === "expiring" ? "active" : ""} onClick={() => setTab("expiring")}>即将到期 <b>{state.rentals.filter((r: any) => ["ACTIVE","QUOTA_USED"].includes(r.rentalStatus) && daysLeft(r.endsAt) <= 7).length}</b></button></section>
+    <section className="panel filter-panel"><div className="rental-filter"><div className="input-with-icon"><Search size={15} /><input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="搜索订单号、租赁编号、号码或用户" /></div><select><option>全部套餐类型</option><option>限次套餐</option><option>无限次套餐</option></select><select><option>全部支付方式</option><option>余额支付</option><option>转账支付</option><option>OkPay</option></select><button className="primary-button"><Search size={15} />查询</button><button className="plain-button" onClick={() => setKeyword("")}>重置</button></div></section>
+    <section className="panel table-panel"><div className="table-toolbar"><div><h2>租赁业务列表</h2><p>订单、支付和租赁状态统一展示</p></div><button className="plain-button"><SlidersHorizontal size={15} />自定义列</button></div><div className="table-wrap"><table><thead><tr><th>业务编号</th><th>用户</th><th>租赁号码</th><th>套餐</th><th>使用次数</th><th>应付金额</th><th>支付</th><th>租赁状态</th><th>剩余时间</th><th>创建时间</th><th className="sticky-action">操作</th></tr></thead><tbody>{rows.map((r: any) => { const n = state.numbers.find((item: any) => item.id === r.numberId); const p = state.packages.find((item: any) => item.id === r.packageId); return <tr key={r.id}><td><span className="business-no">{r.rentalNo || r.orderNo}</span><small className="sub-id">{r.rentalNo ? r.orderNo : "订单待支付"}</small></td><td><span className="user-cell"><i>{r.userName.slice(0,1).toUpperCase()}</i><span>{r.userName}<small>{r.userId}</small></span></span></td><td className="phone-cell">{n.phoneNumber}</td><td><span className="date-stack">{p?.name || `${r.durationDays}天套餐`}<small>{r.packageMode === "LIMITED" ? "限次" : "无限次"}</small></span></td><td>{r.totalUsageCount == null ? <span className="unlimited">不限次数</span> : <span>{r.usedUsageCount} / {r.totalUsageCount} 次</span>}</td><td className="money-cell">{money(r.payableAmount)}</td><td><span className="date-stack">{r.paymentMethod === "BALANCE" ? "余额支付" : r.paymentMethod === "TRANSFER" ? "转账支付" : "OkPay"}<small><StatusPill status={r.paymentStatus} /></small></span></td><td><StatusPill status={r.rentalStatus} /></td><td>{r.rentalStatus === "PENDING_PAYMENT" ? <b className="warning-text">08:20</b> : r.endsAt ? <b className={daysLeft(r.endsAt) <= 3 ? "danger-text" : ""}>{daysLeft(r.endsAt)} 天</b> : "—"}</td><td>{dateTime(r.createdAt)}</td><td className="sticky-action"><button className="link-button" onClick={() => setSelected(r)}>查看详情</button></td></tr>; })}</tbody></table></div><Pagination total={rows.length} /></section>
+    {selected && <RentalDrawer rental={state.rentals.find((r: any) => r.id === selected.id) || selected} state={state} onClose={() => setSelected(null)} onAction={(type: string) => { setAction(type); setReason(""); }} />}
+    {action && <ConfirmDialog title={actionLabels[action]} description="此操作会同步更新租赁和号码状态，请确认信息无误。" reason={reason} setReason={setReason} onClose={() => setAction(null)} onConfirm={execute}>{action === "RENEW" && <label><span>续租周期</span><select value={duration} onChange={(e) => setDuration(Number(e.target.value))}><option value={30}>延长 30 天</option><option value={60}>延长 60 天</option><option value={90}>延长 90 天</option></select></label>}{action === "ADJUST_USAGE" && <label><span>次数调整</span><input type="number" value={usageDelta} onChange={(e) => setUsageDelta(Number(e.target.value))} /></label>}</ConfirmDialog>}
+  </>;
+}
+
+function RentalDrawer({ rental, state, onClose, onAction }: any) {
+  const [tab, setTab] = useState("basic");
+  const number = state.numbers.find((n: any) => n.id === rental.numberId);
+  const pkg = state.packages.find((p: any) => p.id === rental.packageId);
+  return <div className="overlay"><aside className="drawer"><header><div><span className="eyebrow">租赁业务详情</span><h2>{number.phoneNumber}</h2><p>{rental.rentalNo || rental.orderNo}</p></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header><div className="drawer-status"><StatusPill status={rental.rentalStatus} /><span>{rental.userName} · {pkg?.name}</span></div><nav className="drawer-tabs">{[["basic","基本信息"],["payment","金额与支付"],["rental","租赁状态"],["usage","使用记录"],["actions","处理记录"]].map(([key,label]) => <button key={key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>{label}</button>)}</nav><div className="drawer-body">
+    {tab === "basic" && <InfoGrid items={[["订单号", rental.orderNo],["租赁编号", rental.rentalNo || "支付后生成"],["租赁用户", `${rental.userName} (${rental.userId})`],["租赁号码", number.phoneNumber],["套餐", pkg?.name],["租赁周期", `${rental.durationDays} 天`],["创建时间", dateTime(rental.createdAt)],["号码分类", number.category === "NO_FOUR" ? "无4号码" : "有4号码"]]} />}
+    {tab === "payment" && <><InfoGrid items={[["基础金额", money(rental.originalAmount)],["无限次附加费", money(rental.extraAmount)],["优惠金额", money(rental.discountAmount)],["应付金额", money(rental.payableAmount)],["实付金额", money(rental.paidAmount)],["支付方式", rental.paymentMethod],["支付状态", statusLabel[rental.paymentStatus]],["渠道流水号", rental.paymentStatus === "PAID" ? `PAY${rental.id}87219` : "—"]]} /><div className="amount-card"><span>应付总额</span><strong>{money(rental.payableAmount)}</strong><small>价格已经按照套餐配置自动计算</small></div></>}
+    {tab === "rental" && <><InfoGrid items={[["开始时间", dateTime(rental.startedAt)],["到期时间", dateTime(rental.endsAt)],["剩余租期", rental.endsAt ? `${daysLeft(rental.endsAt)} 天` : "—"],["套餐类型", rental.packageMode === "LIMITED" ? "限次套餐" : "无限次套餐"],["已使用次数", `${rental.usedUsageCount} 次`],["总次数", rental.totalUsageCount == null ? "不限次数" : `${rental.totalUsageCount} 次`]]} /><div className="timeline"><div className="done"><i /><span><strong>订单创建</strong><small>{dateTime(rental.createdAt)}</small></span></div><div className={rental.paymentStatus === "PAID" ? "done" : ""}><i /><span><strong>支付完成</strong><small>{rental.paymentStatus === "PAID" ? dateTime(rental.startedAt) : "等待支付"}</small></span></div><div><i /><span><strong>租赁到期</strong><small>{dateTime(rental.endsAt)}</small></span></div></div></>}
+    {tab === "usage" && (rental.usageRecords.length ? <div className="usage-list">{rental.usageRecords.map((u: any) => <div key={u.id}><div className="usage-platform">{u.platform.slice(0,1)}</div><div><strong>{u.platform}</strong><span>{dateTime(u.receivedAt)} · 验证码 {u.verificationCode}</span></div><StatusPill status={u.result === "SUCCESS" ? "ACTIVE" : "FAILED"} /></div>)}</div> : <EmptyState text="暂无使用记录" />)}
+    {tab === "actions" && (rental.actionRecords.length ? <div className="action-list">{[...rental.actionRecords].reverse().map((a: any) => <div key={a.id}><i /><div><strong>{a.action}<span>{a.operator}</span></strong><p>{a.summary}</p><small>{dateTime(a.createdAt)} · {a.reason}</small></div></div>)}</div> : <EmptyState text="暂无处理记录" />)}
+  </div><footer className="drawer-footer">{rental.rentalStatus === "PENDING_PAYMENT" && <><button className="plain-button danger-outline" onClick={() => onAction("CANCEL")}>取消订单</button><button className="primary-button" onClick={() => onAction("CONFIRM_PAYMENT")}>人工确认支付</button></>}{["ACTIVE","QUOTA_USED"].includes(rental.rentalStatus) && <><button className="plain-button danger-outline" onClick={() => onAction("TERMINATE")}>提前终止</button><button className="plain-button" onClick={() => onAction("ADJUST_USAGE")}>调整次数</button>{rental.packageMode === "LIMITED" && <button className="plain-button" onClick={() => onAction("UPGRADE_UNLIMITED")}>升级无限次</button>}<button className="primary-button" onClick={() => onAction("RENEW")}>续租</button></>}</footer></aside></div>;
+}
+
+function InfoGrid({ items }: { items: [string, any][] }) {
+  return <div className="info-grid">{items.map(([label,value]) => <div key={label}><span>{label}</span><strong><EmptyValue>{value}</EmptyValue></strong></div>)}</div>;
+}
+
+function EmptyState({ text }: { text: string }) {
+  return <div className="empty-state"><div><FileText size={26} /></div><strong>{text}</strong><span>当前业务还没有相关数据</span></div>;
+}
+
+function Modal({ title, subtitle, onClose, children }: any) {
+  return <div className="overlay modal-overlay"><section className="modal"><header><div><h2>{title}</h2><p>{subtitle}</p></div><button className="icon-button" onClick={onClose}><X size={18} /></button></header><div className="modal-body">{children}</div></section></div>;
+}
+
+function ModalFooter({ onClose, onConfirm, label, disabled }: any) {
+  return <div className="modal-footer"><button className="plain-button" onClick={onClose}>取消</button><button className="primary-button" disabled={disabled} onClick={onConfirm}>{label}</button></div>;
+}
+
+function ConfirmDialog({ title, description, reason, setReason, onClose, onConfirm, children }: any) {
+  return <Modal title={title} subtitle={description} onClose={onClose}><div className="change-preview"><div><span>操作影响</span><strong>租赁状态与号码占用状态将同步更新</strong></div><RefreshCw size={18} /></div>{children && <div className="action-extra">{children}</div>}<label className="textarea-label"><span>操作原因 <b>*</b></span><textarea rows={4} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="请填写本次操作原因，便于后续追溯" />{!reason.trim() && <small className="danger-text">请填写操作原因</small>}</label><ModalFooter onClose={onClose} onConfirm={onConfirm} disabled={!reason.trim()} label="确认处理" /></Modal>;
+}
+
+function Pagination({ total }: { total: number }) {
+  return <div className="pagination"><span>共 {total} 条</span><button disabled>‹</button><button className="active">1</button><button>2</button><button>›</button><select><option>10条/页</option><option>20条/页</option></select></div>;
+}
