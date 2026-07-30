@@ -5,6 +5,8 @@ import {
   createPrototypeState,
   filterNumbers,
   formatDateTime,
+  sortNumbersByPriority,
+  toggleFilteredSelection,
 } from "../app/prototype-state.mjs";
 
 test("manual payment confirmation activates a rental and rents the number", () => {
@@ -102,4 +104,30 @@ test("every number category matches whether its full number contains digit 4", (
 
 test("date formatting is stable in UTC across server and browser timezones", () => {
   assert.equal(formatDateTime("2026-07-31T08:00:00Z"), "07/31 08:00");
+});
+
+test("numbers sort by lower priority then earlier creation time", () => {
+  const rows = sortNumbersByPriority([
+    { id: 1, priority: 20, createdAt: "2026-01-02T00:00:00Z" },
+    { id: 2, priority: 10, createdAt: "2026-01-03T00:00:00Z" },
+    { id: 3, priority: 10, createdAt: "2026-01-01T00:00:00Z" },
+  ]);
+
+  assert.deepEqual(rows.map((item) => item.id), [3, 2, 1]);
+});
+
+test("fixtures expose valid package scope information", () => {
+  const state = createPrototypeState();
+
+  for (const item of state.packages) {
+    assert.ok(["ALL", "SELECTED"].includes(item.scopeType));
+    assert.ok(item.scopeType === "ALL" || item.numberIds.length > 0);
+  }
+});
+
+test("filtered selections persist when number filters change", () => {
+  const firstSelection = toggleFilteredSelection([], [1, 2], true);
+  const secondSelection = toggleFilteredSelection(firstSelection, [3], true);
+
+  assert.deepEqual(secondSelection, [1, 2, 3]);
 });

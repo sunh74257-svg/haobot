@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 async function render() {
@@ -31,8 +32,7 @@ test("server-renders the focused number-rental admin prototype", async () => {
   assert.match(html, /<title>Haobot 号码租赁后台<\/title>/i);
   assert.match(html, /BOT后台控制/);
   assert.match(html, /租赁概览/);
-  assert.match(html, /号码池管理/);
-  assert.match(html, /套餐管理/);
+  assert.match(html, /号码资源管理/);
   assert.match(html, /租赁管理/);
   assert.match(html, /可租号码/);
   assert.match(html, /最近租赁/);
@@ -48,4 +48,17 @@ test("keeps the prototype scope limited to rental workflows", async () => {
   assert.doesNotMatch(html, /余额流水/);
   assert.doesNotMatch(html, /操作日志/);
   assert.doesNotMatch(html, /统计报表/);
+  assert.doesNotMatch(html, /<span>号码池管理<\/span>/);
+  assert.doesNotMatch(html, /<span>套餐管理<\/span>/);
+});
+
+test("resource management exposes number and package tabs", async () => {
+  const source = await readFile(
+    new URL("../app/rental-admin.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(source, /<span>号码池<\/span>/);
+  assert.match(source, /<span>套餐配置<\/span>/);
+  assert.match(source, /type ResourceTab = "numbers" \| "packages"/);
 });

@@ -43,20 +43,52 @@ const rentalFixtures = [
 export function createPrototypeState() {
   return structuredClone({
     now: now.toISOString(),
-    numbers: numberFixtures,
-    packages: packageFixtures,
+    numbers: numberFixtures.map((item) => ({
+      ...item,
+      priority: {
+        1: 10, 2: 20, 3: 30, 4: 90, 5: 100, 6: 40,
+        7: 50, 8: 60, 9: 15, 10: 25, 11: 70, 12: 80,
+        13: 100, 14: 100, 15: 100, 16: 5, 17: 35, 18: 45,
+      }[item.id] ?? 100,
+    })),
+    packages: packageFixtures.map((item) => ({
+      ...item,
+      scopeType: item.id === 2 || item.id === 5 ? "SELECTED" : "ALL",
+      numberIds:
+        item.id === 2 ? [1, 3, 7, 16] :
+        item.id === 5 ? [2, 6, 9, 10] :
+        [],
+    })),
     rentals: rentalFixtures,
   });
 }
 
+export function sortNumbersByPriority(numbers) {
+  return [...numbers].sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      a.createdAt.localeCompare(b.createdAt),
+  );
+}
+
 export function filterNumbers(numbers, filters = {}) {
   const keyword = (filters.keyword ?? "").trim();
-  return numbers.filter((item) => {
+  const filtered = numbers.filter((item) => {
     const matchesKeyword = !keyword || item.phoneNumber.includes(keyword) || (item.currentUser ?? "").includes(keyword);
     const matchesStatus = !filters.status || item.status === filters.status;
     const matchesCategory = !filters.category || item.category === filters.category;
     return matchesKeyword && matchesStatus && matchesCategory;
   });
+  return sortNumbersByPriority(filtered);
+}
+
+export function toggleFilteredSelection(currentIds, filteredIds, checked) {
+  const next = new Set(currentIds);
+  for (const id of filteredIds) {
+    if (checked) next.add(id);
+    else next.delete(id);
+  }
+  return [...next].sort((a, b) => a - b);
 }
 
 export function formatDateTime(value) {
