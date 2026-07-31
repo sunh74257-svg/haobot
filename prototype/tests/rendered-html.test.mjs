@@ -83,7 +83,7 @@ test("number pool UI exposes safe category, lock, and import behavior", async ()
   );
 
   assert.match(source, /根据号码自动识别/);
-  assert.match(source, /查看待支付订单/);
+  assert.match(source, />查看订单</);
   assert.match(source, /buildImportedNumbers/);
   assert.match(source, /validateNumberDraft/);
 });
@@ -168,4 +168,17 @@ test("telegram client covers the complete rental lifecycle and mobile guardrails
   }
   assert.match(css, /width: 390px/);
   assert.match(css, /overflow-x: hidden/);
+});
+
+test("number rows use unified text actions instead of status-specific icons", async () => {
+  const source = await readFile(
+    new URL("../app/rental-admin.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(source, />编辑</);
+  assert.match(source, />查看订单</);
+  assert.match(source, />强制释放</);
+  assert.match(source, /number-enable-control/);
+  assert.doesNotMatch(source, /aria-label="编辑号码"><Pencil/);
 });

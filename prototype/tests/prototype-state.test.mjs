@@ -321,3 +321,36 @@ test("early termination records that no refund is automatic", () => {
     /不自动退款/,
   );
 });
+
+test("number action availability stays consistent across statuses", () => {
+  assert.deepEqual(stateTools.getNumberActionState("AVAILABLE"), {
+    switchOn: true,
+    switchEnabled: true,
+    canViewOrder: false,
+    canForceRelease: false,
+  });
+  assert.deepEqual(stateTools.getNumberActionState("DISABLED"), {
+    switchOn: false,
+    switchEnabled: true,
+    canViewOrder: false,
+    canForceRelease: false,
+  });
+  assert.deepEqual(stateTools.getNumberActionState("RENTED"), {
+    switchOn: true,
+    switchEnabled: false,
+    canViewOrder: false,
+    canForceRelease: true,
+  });
+  assert.deepEqual(stateTools.getNumberActionState("LOCKED"), {
+    switchOn: true,
+    switchEnabled: false,
+    canViewOrder: true,
+    canForceRelease: false,
+  });
+  assert.deepEqual(stateTools.getNumberActionState("MAINTENANCE"), {
+    switchOn: true,
+    switchEnabled: false,
+    canViewOrder: false,
+    canForceRelease: false,
+  });
+});

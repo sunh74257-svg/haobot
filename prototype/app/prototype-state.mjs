@@ -91,6 +91,15 @@ export function deriveNumberCategory(phoneNumber) {
   return phoneNumber.includes("4") ? "HAS_FOUR" : "NO_FOUR";
 }
 
+export function getNumberActionState(status) {
+  return {
+    switchOn: status !== "DISABLED",
+    switchEnabled: ["AVAILABLE", "DISABLED"].includes(status),
+    canViewOrder: status === "LOCKED",
+    canForceRelease: status === "RENTED",
+  };
+}
+
 export function validateNumberDraft(draft, numbers, editingId = null) {
   const errors = {};
   if (!/^\+\d{3}\s\d{4}\s\d{4}$/.test(draft.phoneNumber ?? "")) {

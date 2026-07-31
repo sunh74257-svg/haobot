@@ -15,8 +15,6 @@ import {
   Import,
   LayoutDashboard,
   Menu,
-  MoreHorizontal,
-  Pencil,
   Phone,
   Plus,
   RefreshCw,
@@ -24,7 +22,6 @@ import {
   Settings2,
   ShieldCheck,
   Smartphone,
-  Unlock,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -36,6 +33,7 @@ import {
   filterNumbers,
   filterRentals,
   formatDateTime,
+  getNumberActionState,
   getDaysLeft,
   getOverviewMetrics,
   getRemainingSeconds,
@@ -433,6 +431,28 @@ function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }:
   );
 }
 
+function NumberRowActions({ number, onEdit, onToggle, onViewOrder, onForceRelease }: any) {
+  const actionState = getNumberActionState(number.status);
+
+  return (
+    <div className="number-text-actions">
+      <button className="text-action" onClick={onEdit}>编辑</button>
+      <button
+        className={`number-enable-control ${actionState.switchOn ? "on" : ""}`}
+        type="button"
+        disabled={!actionState.switchEnabled}
+        aria-label={`启用状态：${actionState.switchOn ? "已开启" : "已关闭"}`}
+        aria-pressed={actionState.switchOn}
+        onClick={onToggle}
+      >
+        <i />
+      </button>
+      <button className="text-action" disabled={!actionState.canViewOrder} onClick={onViewOrder}>查看订单</button>
+      <button className="text-action danger" disabled={!actionState.canForceRelease} onClick={onForceRelease}>强制释放</button>
+    </div>
+  );
+}
+
 function NumbersPage({ state, setState, setToast, navigate, nowIso }: any) {
   const [keyword, setKeyword] = useState("");
   const [status, setStatus] = useState("");
@@ -464,9 +484,9 @@ function NumbersPage({ state, setState, setToast, navigate, nowIso }: any) {
       <div className="table-toolbar"><div><h2>号码列表</h2><p>共 {rows.length} 个号码，价格单位 U</p></div><div><button className="plain-button" onClick={() => setDialog("import")}><Import size={15} />批量导入</button><button className="primary-button" onClick={() => { setSelected(null); setDialog("number"); }}><Plus size={15} />新增号码</button></div></div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>优先级</th><th>完整号码</th><th>分类</th><th>状态</th><th>30天 / 60天 / 90天</th><th>当前用户</th><th>租赁时间</th><th>剩余</th><th>出租 / 收益</th><th className="sticky-action">操作</th></tr></thead>
+          <thead><tr><th>优先级</th><th>完整号码</th><th>分类</th><th>状态</th><th>30天 / 60天 / 90天</th><th>当前用户</th><th>租赁时间</th><th>剩余</th><th>出租 / 收益</th><th className="sticky-action number-action-column">操作</th></tr></thead>
           <tbody>
-            {paginated.rows.map((n: any) => <tr key={n.id}><td><span className="priority-chip">{n.priority}</span></td><td className="phone-cell">{n.phoneNumber}</td><td><span className={`category-tag ${n.category === "NO_FOUR" ? "clean" : ""}`}>{n.category === "NO_FOUR" ? "无4" : "有4"}</span></td><td><StatusPill status={n.status} /></td><td className="price-stack"><span>{n.prices[30]}</span><i>/</i><span>{n.prices[60]}</span><i>/</i><span>{n.prices[90]} U</span></td><td><EmptyValue>{n.currentUser}</EmptyValue></td><td><span className="date-stack">{dateTime(n.startedAt)}<small>{dateTime(n.endsAt)}</small></span></td><td>{n.endsAt ? <b className={getDaysLeft(n.endsAt, nowIso) <= 3 ? "danger-text" : ""}>{getDaysLeft(n.endsAt, nowIso)}天</b> : "—"}</td><td><span className="date-stack">{n.rentalCount} 次<small>{money(n.revenue)}</small></span></td><td className="sticky-action"><div className="row-actions"><button onClick={() => { setSelected(n); setDialog("number"); }} aria-label="编辑号码"><Pencil size={14} /></button>{n.status === "RENTED" ? <button className="danger" onClick={() => { setSelected(n); setReason(""); setDialog("release"); }} aria-label="强制释放"><Unlock size={14} /></button> : n.status === "LOCKED" ? <button onClick={() => navigate("rentals")} aria-label="查看待支付订单"><FileText size={14} /></button> : ["AVAILABLE", "DISABLED"].includes(n.status) ? <button onClick={() => updateStatus(n, n.status === "DISABLED" ? "AVAILABLE" : "DISABLED")} aria-label={n.status === "DISABLED" ? "启用号码" : "停用号码"}><MoreHorizontal size={14} /></button> : <button disabled aria-label="维护中不可操作"><MoreHorizontal size={14} /></button>}</div></td></tr>)}
+            {paginated.rows.map((n: any) => <tr key={n.id}><td><span className="priority-chip">{n.priority}</span></td><td className="phone-cell">{n.phoneNumber}</td><td><span className={`category-tag ${n.category === "NO_FOUR" ? "clean" : ""}`}>{n.category === "NO_FOUR" ? "无4" : "有4"}</span></td><td><StatusPill status={n.status} /></td><td className="price-stack"><span>{n.prices[30]}</span><i>/</i><span>{n.prices[60]}</span><i>/</i><span>{n.prices[90]} U</span></td><td><EmptyValue>{n.currentUser}</EmptyValue></td><td><span className="date-stack">{dateTime(n.startedAt)}<small>{dateTime(n.endsAt)}</small></span></td><td>{n.endsAt ? <b className={getDaysLeft(n.endsAt, nowIso) <= 3 ? "danger-text" : ""}>{getDaysLeft(n.endsAt, nowIso)}天</b> : "—"}</td><td><span className="date-stack">{n.rentalCount} 次<small>{money(n.revenue)}</small></span></td><td className="sticky-action number-action-column"><NumberRowActions number={n} onEdit={() => { setSelected(n); setDialog("number"); }} onToggle={() => updateStatus(n, n.status === "DISABLED" ? "AVAILABLE" : "DISABLED")} onViewOrder={() => navigate("rentals")} onForceRelease={() => { setSelected(n); setReason(""); setDialog("release"); }} /></td></tr>)}
           </tbody>
         </table>
       </div>
