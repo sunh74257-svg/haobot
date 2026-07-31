@@ -113,3 +113,11 @@ test("rental UI exposes working filters and explicit admin action risks", async 
   assert.match(source, /packageNameSnapshot/);
   assert.doesNotMatch(source, /自定义列/);
 });
+
+test("admin shell exposes a same-address telegram client entry", async () => {
+  const response = await render();
+  const html = await response.text();
+
+  assert.match(html, /客户端原型/);
+  assert.doesNotMatch(html, /href="\/bot"/);
+});

@@ -23,6 +23,7 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  Smartphone,
   Unlock,
   X,
 } from "lucide-react";
@@ -44,6 +45,13 @@ import {
   toggleFilteredSelection,
   validateNumberDraft,
 } from "./prototype-state.mjs";
+import TelegramClientPrototype from "./telegram-client";
+import {
+  createTelegramClientState,
+  loadPersistedPrototype,
+  serializePrototype,
+  TELEGRAM_STORAGE_KEY,
+} from "./telegram-client-state.mjs";
 
 type PageKey = "overview" | "resources" | "rentals";
 type ResourceTab = "numbers" | "packages";
@@ -99,11 +107,34 @@ function EmptyValue({ children }: { children?: React.ReactNode }) {
 
 export default function RentalAdminPrototype() {
   const [state, setState] = useState<any>(() => createPrototypeState());
+  const [clientState, setClientState] = useState<any>(() => createTelegramClientState());
+  const [viewMode, setViewMode] = useState<"ADMIN" | "TELEGRAM">("ADMIN");
+  const [hydrated, setHydrated] = useState(false);
   const [activePage, setActivePage] = useState<PageKey>("overview");
   const [openedTabs, setOpenedTabs] = useState<PageKey[]>(["overview"]);
   const [collapsed, setCollapsed] = useState(false);
   const [nowIso, setNowIso] = useState("2026-07-30T08:25:40Z");
   const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    const restored = loadPersistedPrototype(
+      window.localStorage.getItem(TELEGRAM_STORAGE_KEY),
+      createPrototypeState(),
+      createTelegramClientState(),
+    );
+    setState(restored.business);
+    setClientState(restored.client);
+    setNowIso(restored.business.now);
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    window.localStorage.setItem(
+      TELEGRAM_STORAGE_KEY,
+      serializePrototype(state, clientState),
+    );
+  }, [clientState, hydrated, state]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -137,9 +168,25 @@ export default function RentalAdminPrototype() {
   const resetPrototype = () => {
     const initial = createPrototypeState();
     setState(initial);
+    setClientState(createTelegramClientState());
     setNowIso(initial.now);
+    window.localStorage.removeItem(TELEGRAM_STORAGE_KEY);
+    setViewMode("ADMIN");
     setToast("已恢复演示数据");
   };
+
+  if (viewMode === "TELEGRAM") {
+    return (
+      <TelegramClientPrototype
+        businessState={state}
+        setBusinessState={setState}
+        clientState={clientState}
+        setClientState={setClientState}
+        nowIso={nowIso}
+        onReturnAdmin={() => setViewMode("ADMIN")}
+      />
+    );
+  }
 
   return (
     <div className={`admin-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
@@ -180,6 +227,10 @@ export default function RentalAdminPrototype() {
             <Menu size={20} />
           </button>
           <div className="topbar-spacer" />
+          <button className="client-prototype-entry" onClick={() => setViewMode("TELEGRAM")}>
+            <Smartphone size={15} />
+            客户端原型
+          </button>
           <div className="server-time">
             <Clock3 size={14} />
             <span>服务器时间(UTC)：{nowIso.slice(0, 19).replace("T", " ")}</span>
