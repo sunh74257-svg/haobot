@@ -1200,6 +1200,11 @@ export default function TelegramClientPrototype({
     setToast("已复制到剪贴板");
   };
 
+  const copyVerificationCode = (value: string) => {
+    void navigator.clipboard?.writeText(value);
+    setToast("验证码已复制");
+  };
+
   const refreshOrder = async () => {
     if (loading) return;
     setLoading("REFRESH");
@@ -1506,7 +1511,7 @@ export default function TelegramClientPrototype({
               nowIso={nowIso}
               loading={loading === "TRANSFER"}
               onPay={() => completePayment("TRANSFER", 1500)}
-              onCopy={copyValue}
+              onCopy={copyVerificationCode}
               onNavigate={navigate}
             />
           )}

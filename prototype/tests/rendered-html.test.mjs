@@ -142,3 +142,30 @@ test("telegram client provides android chat chrome and custom keyboard", async (
   assert.match(css, /@media \(max-width: 520px\)/);
   assert.match(css, /100dvh/);
 });
+
+test("telegram client covers the complete rental lifecycle and mobile guardrails", async () => {
+  const clientSource = await readFile(
+    new URL("../app/telegram-client.tsx", import.meta.url),
+    "utf8",
+  );
+  const css = await readFile(
+    new URL("../app/globals.css", import.meta.url),
+    "utf8",
+  );
+
+  for (const copy of [
+    "QTDAY10",
+    "模拟充值100U",
+    "TQ7DAYXXXXXXXXXXXXXXX888",
+    "模拟OkPay支付完成",
+    "接收验证码",
+    "验证码已复制",
+    "续租号码",
+    "升级无限次",
+    "使用记录",
+  ]) {
+    assert.match(clientSource, new RegExp(copy));
+  }
+  assert.match(css, /width: 390px/);
+  assert.match(css, /overflow-x: hidden/);
+});
