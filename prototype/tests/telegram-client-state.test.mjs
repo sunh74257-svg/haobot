@@ -7,11 +7,14 @@ import {
   cancelClientOrder,
   completeClientPayment,
   createPendingOrder,
+  createRenewalOrder,
   createTelegramClientState,
+  createUpgradeOrder,
   getApplicablePackages,
   getClientNumbers,
   loadPersistedPrototype,
   rechargeClientBalance,
+  receiveMockCode,
   serializePrototype,
 } from "../app/telegram-client-state.mjs";
 
@@ -239,4 +242,113 @@ test("balance payment rejects an insufficient balance", () => {
       ),
     /余额不足/,
   );
+});
+
+test("successful code receipt consumes one limited quota and records usage", () => {
+  const nowIso = "2026-07-30T08:25:40Z";
+  const pending = createPendingOrder(
+    createPrototypeState(),
+    { ...createTelegramClientState(), balance: 100 },
+    16,
+    1,
+    nowIso,
+  );
+  const paid = completeClientPayment(
+    pending.business,
+    pending.client,
+    pending.order.id,
+    "BALANCE",
+    nowIso,
+  );
+
+  const result = receiveMockCode(
+    paid.business,
+    paid.client,
+    paid.order.id,
+    "2026-07-30T08:30:40Z",
+    "68392",
+  );
+  const rental = result.business.rentals.find(
+    (item) => item.id === paid.order.id,
+  );
+
+  assert.equal(rental.usedUsageCount, 1);
+  assert.equal(rental.usageRecords.at(-1).verificationCode, "6•••2");
+  assert.equal(result.client.usageRecords.at(-1).verificationCode, "68392");
+});
+
+test("zero remaining quota blocks code receipt without releasing the number", () => {
+  const business = createPrototypeState();
+  const rental = business.rentals.find((item) => item.id === 101);
+  rental.usedUsageCount = rental.totalUsageCount;
+  rental.rentalStatus = "QUOTA_USED";
+
+  assert.throws(
+    () =>
+      receiveMockCode(
+        business,
+        createTelegramClientState(),
+        rental.id,
+        "2026-07-30T08:30:40Z",
+        "68392",
+      ),
+    /次数已用完/,
+  );
+  assert.equal(
+    business.numbers.find((item) => item.rentalId === rental.id).status,
+    "RENTED",
+  );
+});
+
+test("paid renewal extends from the original end date and adds limited quota", () => {
+  const business = createPrototypeState();
+  const target = business.rentals.find((item) => item.id === 101);
+  const originalEndsAt = target.endsAt;
+  const originalQuota = target.totalUsageCount;
+  const renewal = createRenewalOrder(
+    business,
+    { ...createTelegramClientState(), balance: 500 },
+    target.id,
+    30,
+    "2026-07-30T08:25:40Z",
+  );
+
+  const paid = completeClientPayment(
+    renewal.business,
+    renewal.client,
+    renewal.order.id,
+    "BALANCE",
+    "2026-07-30T08:26:40Z",
+  );
+  const renewed = paid.business.rentals.find((item) => item.id === target.id);
+
+  assert.equal(
+    Date.parse(renewed.endsAt) - Date.parse(originalEndsAt),
+    30 * 86_400_000,
+  );
+  assert.equal(renewed.totalUsageCount, originalQuota + 2);
+});
+
+test("paid upgrade changes a limited rental to unlimited", () => {
+  const business = createPrototypeState();
+  const target = business.rentals.find((item) => item.id === 101);
+  const upgrade = createUpgradeOrder(
+    business,
+    { ...createTelegramClientState(), balance: 500 },
+    target.id,
+    "2026-07-30T08:25:40Z",
+  );
+
+  const paid = completeClientPayment(
+    upgrade.business,
+    upgrade.client,
+    upgrade.order.id,
+    "BALANCE",
+    "2026-07-30T08:26:40Z",
+  );
+  const upgraded = paid.business.rentals.find((item) => item.id === target.id);
+
+  assert.equal(upgraded.packageMode, "UNLIMITED");
+  assert.equal(upgraded.totalUsageCount, null);
+  assert.equal(upgraded.rentalStatus, "ACTIVE");
 });

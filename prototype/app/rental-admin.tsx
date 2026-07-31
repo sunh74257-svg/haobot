@@ -74,6 +74,7 @@ const statusLabel: Record<string, string> = {
   EXPIRED: "已过期",
   CANCELLED: "已取消",
   TERMINATED: "已终止",
+  COMPLETED: "已完成",
   UNPAID: "未支付",
   PAID: "已支付",
   FAILED: "支付失败",

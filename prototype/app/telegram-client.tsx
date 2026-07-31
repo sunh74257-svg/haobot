@@ -22,9 +22,12 @@ import {
   cancelClientOrder,
   completeClientPayment,
   createPendingOrder,
+  createRenewalOrder,
+  createUpgradeOrder,
   getApplicablePackages,
   getClientNumbers,
   rechargeClientBalance,
+  receiveMockCode,
 } from "./telegram-client-state.mjs";
 
 type ClientProps = {
@@ -74,6 +77,18 @@ function money(value: number) {
 
 function countdownLabel(seconds: number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function dateLabel(value?: string | null) {
+  return value ? value.slice(0, 16).replace("T", " ") : "—";
+}
+
+function rentalRemainingLabel(endsAt: string, nowIso: string) {
+  const totalHours = Math.max(
+    0,
+    Math.ceil((Date.parse(endsAt) - Date.parse(nowIso)) / 3_600_000),
+  );
+  return `${Math.floor(totalHours / 24)}天${totalHours % 24}小时`;
 }
 
 function InlineKeyboard({
@@ -645,6 +660,334 @@ function PaymentSuccessScene({
   );
 }
 
+function MyNumbersScene({
+  rentals,
+  businessState,
+  nowIso,
+  onSelect,
+  onNavigate,
+}: any) {
+  const actions: InlineAction[] = rentals.map((rental: any) => {
+    const number = businessState.numbers.find(
+      (item: any) => item.id === rental.numberId,
+    );
+    return {
+      label: `📲 ${number?.phoneNumber || "号码已删除"} · ${
+        rental.rentalStatus === "QUOTA_USED" ? "次数用完" : "使用中"
+      }`,
+      onClick: () => onSelect(rental),
+    };
+  });
+  actions.push({ label: "💎 租用新号码", scene: "NUMBER_CATEGORY" });
+  actions.push({ label: "🏠 返回首页", scene: "HOME" });
+  return (
+    <BotMessage nowIso={nowIso} onNavigate={onNavigate} actions={actions}>
+      <h3>📲 我的号码</h3>
+      {rentals.length ? (
+        <p>您当前有 {rentals.length} 个有效租赁，请选择号码查看详情。</p>
+      ) : (
+        <p>您当前还没有租赁号码，可以先选择一个号码体验完整流程。</p>
+      )}
+    </BotMessage>
+  );
+}
+
+function RentalDetailScene({
+  rental,
+  number,
+  nowIso,
+  onNavigate,
+}: any) {
+  const remaining =
+    rental.totalUsageCount == null
+      ? null
+      : Math.max(0, rental.totalUsageCount - rental.usedUsageCount);
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        { label: "📩 接收验证码", scene: "CODE_CONFIRM", tone: "accent" },
+        { label: "🔄 续租", scene: "RENEWAL" },
+        ...(rental.packageMode === "LIMITED"
+          ? [{ label: "♾ 升级无限次", scene: "UPGRADE_UNLIMITED" }]
+          : []),
+        { label: "📋 使用记录", scene: "USAGE_RECORDS" },
+        { label: "返回我的号码", scene: "MY_NUMBERS" },
+      ]}
+    >
+      <h3>📲 我的号码</h3>
+      <div className="tg-phone-number">{number?.phoneNumber}</div>
+      <p>
+        状态：
+        <strong>
+          {rental.rentalStatus === "QUOTA_USED" ? "次数已用完" : "使用中"}
+        </strong>
+      </p>
+      <p>套餐：{rental.packageNameSnapshot}</p>
+      <p>到期时间：{dateLabel(rental.endsAt)}</p>
+      <p>剩余时间：{rentalRemainingLabel(rental.endsAt, nowIso)}</p>
+      {remaining == null ? (
+        <>
+          <p>收码次数：不限次数</p>
+          <p>已成功收码：{rental.usedUsageCount}次</p>
+          <div className="tg-info-box">
+            请勿频繁获取验证码，异常请求可能会被临时限制。
+          </div>
+        </>
+      ) : (
+        <>
+          <p>总收码次数：{rental.totalUsageCount}次</p>
+          <p>已使用：{rental.usedUsageCount}次</p>
+          <p>剩余：<strong>{remaining}次</strong></p>
+        </>
+      )}
+    </BotMessage>
+  );
+}
+
+function CodeConfirmScene({
+  rental,
+  number,
+  nowIso,
+  onStart,
+  onNavigate,
+}: any) {
+  const remaining =
+    rental.totalUsageCount == null
+      ? null
+      : Math.max(0, rental.totalUsageCount - rental.usedUsageCount);
+  const exhausted = remaining === 0;
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={
+        exhausted
+          ? [
+              { label: "➕ 购买次数", scene: "RENEWAL" },
+              { label: "♾ 升级无限次", scene: "UPGRADE_UNLIMITED" },
+              { label: "🔄 续租", scene: "RENEWAL" },
+              { label: "返回我的号码", scene: "RENTAL_DETAIL" },
+            ]
+          : [
+              { label: "✅ 开始接收", onClick: onStart, tone: "accent" },
+              { label: "❌ 取消", scene: "RENTAL_DETAIL" },
+            ]
+      }
+    >
+      <h3>{exhausted ? "⚠️ 当前套餐收码次数已用完" : "📩 获取Telegram验证码"}</h3>
+      <p>号码：{number?.phoneNumber}</p>
+      {exhausted ? (
+        <p>号码仍在您的租赁期限内，但无法继续接收验证码。</p>
+      ) : (
+        <>
+          <p>
+            {remaining == null
+              ? "当前为无限次套餐，本次不会扣减次数。"
+              : "本次成功收到验证码后，将扣减1次收码额度。"}
+          </p>
+          {remaining != null && <p>当前剩余次数：{remaining}次</p>}
+        </>
+      )}
+    </BotMessage>
+  );
+}
+
+function CodeWaitingScene({
+  number,
+  phase,
+  nowIso,
+  onNavigate,
+}: any) {
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[{ label: "取消等待", scene: "RENTAL_DETAIL" }]}
+    >
+      <h3>📡 正在接收验证码</h3>
+      <p>号码：{number?.phoneNumber}</p>
+      <div className="tg-code-waiting">
+        <i />
+        <strong>
+          {phase === "CONNECTING"
+            ? "正在连接号码服务……"
+            : "正在等待Telegram验证码……"}
+        </strong>
+        <span>等待时间：00:15</span>
+      </div>
+    </BotMessage>
+  );
+}
+
+function CodeSuccessScene({
+  rental,
+  number,
+  code,
+  nowIso,
+  onCopy,
+  onAgain,
+  onNavigate,
+}: any) {
+  const remaining =
+    rental.totalUsageCount == null
+      ? null
+      : Math.max(0, rental.totalUsageCount - rental.usedUsageCount);
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        { label: "复制验证码", onClick: () => onCopy(code), tone: "accent" },
+        { label: "再次接收", onClick: onAgain },
+        { label: "查看使用记录", scene: "USAGE_RECORDS" },
+        { label: "返回我的号码", scene: "RENTAL_DETAIL" },
+      ]}
+    >
+      <h3>✅ 已收到Telegram验证码</h3>
+      <p>号码：{number?.phoneNumber}</p>
+      <div className="tg-verification-code">{code}</div>
+      <p>请勿将验证码泄露给任何人。</p>
+      <p>接收时间：{dateLabel(nowIso)}</p>
+      {remaining == null ? (
+        <p>当前为无限次套餐，累计使用 {rental.usedUsageCount} 次。</p>
+      ) : (
+        <>
+          <p>本次已扣减1次。</p>
+          <p>剩余收码次数：{remaining}次。</p>
+        </>
+      )}
+    </BotMessage>
+  );
+}
+
+function RenewalScene({
+  rental,
+  number,
+  nowIso,
+  onRenew,
+  onNavigate,
+}: any) {
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        { label: `续租30天 · ${money(number.prices[30])}`, onClick: () => onRenew(30) },
+        { label: `续租60天 · ${money(number.prices[60])}`, onClick: () => onRenew(60) },
+        { label: `续租90天 · ${money(number.prices[90])}`, onClick: () => onRenew(90) },
+        { label: "返回号码详情", scene: "RENTAL_DETAIL" },
+      ]}
+    >
+      <h3>🔄 续租号码</h3>
+      <p>当前号码：{number.phoneNumber}</p>
+      <p>当前到期时间：{dateLabel(rental.endsAt)}</p>
+      <p>请选择续租时长：</p>
+      {rental.packageMode === "LIMITED" && (
+        <div className="tg-info-box">
+          续租30/60/90天，支付成功后分别增加2/4/6次收码额度。
+        </div>
+      )}
+    </BotMessage>
+  );
+}
+
+function UpgradeScene({
+  rental,
+  number,
+  nowIso,
+  onUpgrade,
+  onNavigate,
+}: any) {
+  const remainingDays = Math.max(
+    1,
+    Math.ceil((Date.parse(rental.endsAt) - Date.parse(nowIso)) / 86_400_000),
+  );
+  const price = 10 * Math.ceil(remainingDays / 30);
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        { label: `确认升级 · ${money(price)}`, onClick: onUpgrade, tone: "accent" },
+        { label: "返回号码详情", scene: "RENTAL_DETAIL" },
+      ]}
+    >
+      <h3>♾ 升级无限次</h3>
+      <p>当前号码：{number.phoneNumber}</p>
+      <p>剩余租期：{remainingDays}天</p>
+      <p>升级补差价：<strong>{money(price)}</strong></p>
+      <p>支付成功后，当前租期内接收验证码不再扣减次数。</p>
+    </BotMessage>
+  );
+}
+
+function MyOrdersScene({
+  orders,
+  businessState,
+  nowIso,
+  onSelect,
+  onNavigate,
+}: any) {
+  const actions: InlineAction[] = [...orders]
+    .sort((a: any, b: any) => b.createdAt.localeCompare(a.createdAt))
+    .map((order: any) => {
+      const number = businessState.numbers.find(
+        (item: any) => item.id === order.numberId,
+      );
+      return {
+        label: `${order.paymentStatus === "PAID" ? "✅" : order.rentalStatus === "PENDING_PAYMENT" ? "⏳" : "▫️"} ${number?.phoneNumber} · ${order.rentalStatus === "PENDING_PAYMENT" ? "待支付" : order.paymentStatus === "PAID" ? "已支付" : "已关闭"}`,
+        onClick: () => onSelect(order),
+      };
+    });
+  actions.push({ label: "🏠 返回首页", scene: "HOME" });
+  return (
+    <BotMessage nowIso={nowIso} onNavigate={onNavigate} actions={actions}>
+      <h3>📋 我的订单</h3>
+      <p>{orders.length ? `共找到 ${orders.length} 笔订单。` : "暂无订单记录。"}</p>
+    </BotMessage>
+  );
+}
+
+function UsageRecordsScene({
+  records,
+  businessState,
+  nowIso,
+  onNavigate,
+}: any) {
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        { label: "返回我的号码", scene: "MY_NUMBERS" },
+        { label: "🏠 返回首页", scene: "HOME" },
+      ]}
+    >
+      <h3>🔍 使用记录</h3>
+      {records.length ? (
+        <div className="tg-record-list">
+          {[...records].reverse().map((record: any) => {
+            const number = businessState.numbers.find(
+              (item: any) => item.id === record.numberId,
+            );
+            return (
+              <div key={record.id}>
+                <strong>{number?.phoneNumber}</strong>
+                <span>Telegram验证码 · {dateLabel(record.receivedAt)}</span>
+                <small>{record.deducted ? "已扣减1次" : "无限次套餐"}</small>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p>当前还没有成功接收验证码的记录。</p>
+      )}
+    </BotMessage>
+  );
+}
+
 function PlaceholderScene({
   scene,
   nowIso,
@@ -683,6 +1026,7 @@ export default function TelegramClientPrototype({
   const [couponCode, setCouponCode] = useState("");
   const [customRecharge, setCustomRecharge] = useState("");
   const [loading, setLoading] = useState("");
+  const [codePhase, setCodePhase] = useState("CONNECTING");
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const navigate = (scene: string, label: string) => {
@@ -700,6 +1044,18 @@ export default function TelegramClientPrototype({
   );
   const activeOrder = businessState.rentals.find(
     (item: any) => item.id === clientState.activeOrderId,
+  );
+  const activeRental = businessState.rentals.find(
+    (item: any) => item.id === clientState.activeRentalId,
+  );
+  const ownedRentals = businessState.rentals.filter(
+    (item: any) =>
+      item.userName === "telegram_demo" &&
+      item.orderKind === "INITIAL" &&
+      ["ACTIVE", "QUOTA_USED"].includes(item.rentalStatus),
+  );
+  const clientOrders = businessState.rentals.filter(
+    (item: any) => item.userName === "telegram_demo",
   );
   const applicablePackages = selectedNumber
     ? getApplicablePackages(businessState.packages, selectedNumber.id)
@@ -852,6 +1208,123 @@ export default function TelegramClientPrototype({
     setToast("订单状态已更新");
   };
 
+  const selectOwnedRental = (rental: any) => {
+    setClientState((current: any) => ({
+      ...current,
+      activeRentalId: rental.id,
+      scene: "RENTAL_DETAIL",
+      lastUserMessage: businessState.numbers.find(
+        (item: any) => item.id === rental.numberId,
+      )?.phoneNumber,
+    }));
+  };
+
+  const selectClientOrder = (order: any) => {
+    if (order.rentalStatus === "PENDING_PAYMENT") {
+      setClientState((current: any) => ({
+        ...current,
+        activeOrderId: order.id,
+        activeRentalId: order.targetRentalId || null,
+        scene: "ORDER_PENDING",
+        lastUserMessage: order.orderNo,
+      }));
+      return;
+    }
+    const rentalId =
+      order.orderKind === "INITIAL" ? order.id : order.targetRentalId;
+    if (
+      businessState.rentals.some(
+        (item: any) =>
+          item.id === rentalId &&
+          ["ACTIVE", "QUOTA_USED"].includes(item.rentalStatus),
+      )
+    ) {
+      setClientState((current: any) => ({
+        ...current,
+        activeRentalId: rentalId,
+        scene: "RENTAL_DETAIL",
+        lastUserMessage: order.orderNo,
+      }));
+    } else {
+      setToast("该订单已关闭");
+    }
+  };
+
+  const startReceivingCode = async () => {
+    if (!activeRental || loading) return;
+    setLoading("CODE");
+    setCodePhase("CONNECTING");
+    setClientState((current: any) => ({
+      ...current,
+      scene: "CODE_WAITING",
+      lastUserMessage: "✅ 开始接收",
+    }));
+    await new Promise((resolve) => window.setTimeout(resolve, 700));
+    setCodePhase("WAITING");
+    await new Promise((resolve) => window.setTimeout(resolve, 1300));
+    try {
+      const result = receiveMockCode(
+        businessState,
+        clientState,
+        activeRental.id,
+        nowIso,
+        "68392",
+      );
+      setBusinessState(result.business);
+      setClientState({
+        ...result.client,
+        lastUserMessage: "开始接收验证码",
+      });
+    } catch (error: any) {
+      setToast(error.message);
+      setClientState((current: any) => ({
+        ...current,
+        scene: "CODE_CONFIRM",
+      }));
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const createRenewal = (durationDays: number) => {
+    try {
+      const result = createRenewalOrder(
+        businessState,
+        clientState,
+        activeRental.id,
+        durationDays,
+        nowIso,
+      );
+      setBusinessState(result.business);
+      setClientState({
+        ...result.client,
+        lastUserMessage: `续租${durationDays}天`,
+      });
+      setToast("续租订单已创建，请完成模拟支付");
+    } catch (error: any) {
+      setToast(error.message);
+    }
+  };
+
+  const createUpgrade = () => {
+    try {
+      const result = createUpgradeOrder(
+        businessState,
+        clientState,
+        activeRental.id,
+        nowIso,
+      );
+      setBusinessState(result.business);
+      setClientState({
+        ...result.client,
+        lastUserMessage: "升级无限次",
+      });
+      setToast("升级订单已创建，请完成模拟支付");
+    } catch (error: any) {
+      setToast(error.message);
+    }
+  };
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
@@ -997,6 +1470,13 @@ export default function TelegramClientPrototype({
               onNavigate={navigate}
             />
           )}
+          {clientState.scene === "COUPON" && !activeOrder && (
+            <PlaceholderScene
+              scene="COUPON"
+              nowIso={nowIso}
+              onNavigate={navigate}
+            />
+          )}
           {clientState.scene === "RECHARGE" && (
             <RechargeScene
               balance={clientState.balance}
@@ -1060,6 +1540,98 @@ export default function TelegramClientPrototype({
                 onNavigate={navigate}
               />
             )}
+          {clientState.scene === "MY_NUMBERS" && (
+            <MyNumbersScene
+              rentals={ownedRentals}
+              businessState={businessState}
+              nowIso={nowIso}
+              onSelect={selectOwnedRental}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "RENTAL_DETAIL" && activeRental && (
+            <RentalDetailScene
+              rental={activeRental}
+              number={businessState.numbers.find(
+                (item: any) => item.id === activeRental.numberId,
+              )}
+              nowIso={nowIso}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "CODE_CONFIRM" && activeRental && (
+            <CodeConfirmScene
+              rental={activeRental}
+              number={businessState.numbers.find(
+                (item: any) => item.id === activeRental.numberId,
+              )}
+              nowIso={nowIso}
+              onStart={startReceivingCode}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "CODE_WAITING" && activeRental && (
+            <CodeWaitingScene
+              number={businessState.numbers.find(
+                (item: any) => item.id === activeRental.numberId,
+              )}
+              phase={codePhase}
+              nowIso={nowIso}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "CODE_SUCCESS" && activeRental && (
+            <CodeSuccessScene
+              rental={activeRental}
+              number={businessState.numbers.find(
+                (item: any) => item.id === activeRental.numberId,
+              )}
+              code={clientState.lastVerificationCode}
+              nowIso={nowIso}
+              onCopy={copyValue}
+              onAgain={() => navigate("CODE_CONFIRM", "再次接收")}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "RENEWAL" && activeRental && (
+            <RenewalScene
+              rental={activeRental}
+              number={businessState.numbers.find(
+                (item: any) => item.id === activeRental.numberId,
+              )}
+              nowIso={nowIso}
+              onRenew={createRenewal}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "UPGRADE_UNLIMITED" && activeRental && (
+            <UpgradeScene
+              rental={activeRental}
+              number={businessState.numbers.find(
+                (item: any) => item.id === activeRental.numberId,
+              )}
+              nowIso={nowIso}
+              onUpgrade={createUpgrade}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "MY_ORDERS" && (
+            <MyOrdersScene
+              orders={clientOrders}
+              businessState={businessState}
+              nowIso={nowIso}
+              onSelect={selectClientOrder}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "USAGE_RECORDS" && (
+            <UsageRecordsScene
+              records={clientState.usageRecords}
+              businessState={businessState}
+              nowIso={nowIso}
+              onNavigate={navigate}
+            />
+          )}
           {![
             "HOME",
             "RULES",
@@ -1077,6 +1649,15 @@ export default function TelegramClientPrototype({
             "OKPAY_PAYMENT",
             "MOCK_PAYMENT",
             "PAYMENT_SUCCESS",
+            "MY_NUMBERS",
+            "RENTAL_DETAIL",
+            "CODE_CONFIRM",
+            "CODE_WAITING",
+            "CODE_SUCCESS",
+            "RENEWAL",
+            "UPGRADE_UNLIMITED",
+            "MY_ORDERS",
+            "USAGE_RECORDS",
           ].includes(clientState.scene) && (
             <PlaceholderScene
               scene={clientState.scene}

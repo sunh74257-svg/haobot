@@ -12,6 +12,7 @@ export function createTelegramClientState() {
     selectedNumberId: null,
     selectedPackageId: null,
     activeOrderId: null,
+    activeRentalId: null,
     appliedCoupon: null,
     messages: [],
     usageRecords: [],
@@ -234,6 +235,182 @@ export function rechargeClientBalance(clientState, amount) {
   return client;
 }
 
+function createServiceOrder(
+  businessState,
+  clientState,
+  targetRental,
+  kind,
+  durationDays,
+  payableAmount,
+  nowIso,
+) {
+  const business = structuredClone(businessState);
+  const client = structuredClone(clientState);
+  const target = business.rentals.find((item) => item.id === targetRental.id);
+  const id =
+    Math.max(0, ...business.rentals.map((item) => Number(item.id) || 0)) + 1;
+  const name =
+    kind === "RENEWAL"
+      ? `续租${durationDays}天`
+      : "升级无限次套餐";
+  const order = {
+    id,
+    orderNo: `GYRENT${compactUtc(nowIso)}${String(id).padStart(4, "0")}`,
+    rentalNo: null,
+    orderKind: kind,
+    targetRentalId: target.id,
+    userName: target.userName,
+    userId: target.userId,
+    numberId: target.numberId,
+    packageId: target.packageId,
+    packageNameSnapshot: name,
+    durationDays,
+    packageMode: target.packageMode,
+    totalUsageCount: null,
+    usedUsageCount: 0,
+    originalAmount: payableAmount,
+    extraAmount: 0,
+    discountAmount: 0,
+    payableAmount,
+    paidAmount: 0,
+    paymentMethod: null,
+    paymentStatus: "UNPAID",
+    rentalStatus: "PENDING_PAYMENT",
+    expiresAt: new Date(Date.parse(nowIso) + 600_000).toISOString(),
+    startedAt: null,
+    endsAt: null,
+    createdAt: nowIso,
+    usageRecords: [],
+    actionRecords: [
+      {
+        id: 1,
+        action: "创建权益订单",
+        reason: "用户在客户端确认",
+        operator: "Telegram Bot",
+        createdAt: nowIso,
+        summary: name,
+      },
+    ],
+  };
+  business.rentals.push(order);
+  client.activeOrderId = id;
+  client.activeRentalId = target.id;
+  client.scene = "ORDER_PENDING";
+  return { business, client, order };
+}
+
+export function createRenewalOrder(
+  businessState,
+  clientState,
+  rentalId,
+  durationDays,
+  nowIso,
+) {
+  const rental = businessState.rentals.find((item) => item.id === rentalId);
+  if (!rental || !["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus)) {
+    throw new Error("当前租赁不可续租");
+  }
+  if (![30, 60, 90].includes(durationDays)) {
+    throw new Error("续租周期无效");
+  }
+  const number = businessState.numbers.find(
+    (item) => item.id === rental.numberId,
+  );
+  const basePrice = number?.prices?.[durationDays];
+  if (!Number.isFinite(basePrice)) throw new Error("续租价格不可用");
+  const extra =
+    rental.packageMode === "UNLIMITED" ? 10 * (durationDays / 30) : 0;
+  return createServiceOrder(
+    businessState,
+    clientState,
+    rental,
+    "RENEWAL",
+    durationDays,
+    basePrice + extra,
+    nowIso,
+  );
+}
+
+export function createUpgradeOrder(
+  businessState,
+  clientState,
+  rentalId,
+  nowIso,
+) {
+  const rental = businessState.rentals.find((item) => item.id === rentalId);
+  if (
+    !rental ||
+    !["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus) ||
+    rental.packageMode !== "LIMITED"
+  ) {
+    throw new Error("当前租赁不可升级");
+  }
+  const remainingDays = Math.max(
+    1,
+    Math.ceil((Date.parse(rental.endsAt) - Date.parse(nowIso)) / 86_400_000),
+  );
+  return createServiceOrder(
+    businessState,
+    clientState,
+    rental,
+    "UPGRADE",
+    0,
+    10 * Math.ceil(remainingDays / 30),
+    nowIso,
+  );
+}
+
+export function receiveMockCode(
+  businessState,
+  clientState,
+  rentalId,
+  nowIso,
+  code,
+) {
+  const business = structuredClone(businessState);
+  const client = structuredClone(clientState);
+  const rental = business.rentals.find((item) => item.id === rentalId);
+  if (!rental || !["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus)) {
+    throw new Error("当前租赁不可接收验证码");
+  }
+  if (
+    rental.packageMode === "LIMITED" &&
+    rental.usedUsageCount >= rental.totalUsageCount
+  ) {
+    throw new Error("当前套餐收码次数已用完");
+  }
+  if (!/^\d{5}$/.test(code)) throw new Error("验证码格式无效");
+
+  rental.usedUsageCount += 1;
+  if (
+    rental.packageMode === "LIMITED" &&
+    rental.usedUsageCount >= rental.totalUsageCount
+  ) {
+    rental.rentalStatus = "QUOTA_USED";
+  }
+  const usageId =
+    Math.max(0, ...client.usageRecords.map((item) => Number(item.id) || 0)) + 1;
+  const clientRecord = {
+    id: usageId,
+    rentalId,
+    numberId: rental.numberId,
+    platform: "Telegram",
+    receivedAt: nowIso,
+    verificationCode: code,
+    deducted: rental.packageMode === "LIMITED",
+    result: "SUCCESS",
+  };
+  client.usageRecords.push(clientRecord);
+  rental.usageRecords.push({
+    ...clientRecord,
+    verificationCode: `${code[0]}•••${code.at(-1)}`,
+  });
+  client.activeRentalId = rental.id;
+  client.lastVerificationCode = code;
+  client.scene = "CODE_SUCCESS";
+  return { business, client, rental, record: clientRecord };
+}
+
 export function completeClientPayment(
   businessState,
   clientState,
@@ -258,27 +435,74 @@ export function completeClientPayment(
   }
 
   const number = business.numbers.find((item) => item.id === order.numberId);
-  if (!number || number.rentalId !== order.id) {
-    throw new Error("号码锁定已失效");
-  }
   order.paymentMethod = method;
   order.paymentStatus = "PAID";
   order.paidAmount = order.payableAmount;
   order.paidAt = nowIso;
-  order.rentalStatus = "ACTIVE";
-  order.rentalNo = `GYR${compactUtc(nowIso)}${String(order.id).padStart(4, "0")}`;
-  order.startedAt = nowIso;
-  order.endsAt = new Date(
-    Date.parse(nowIso) + order.durationDays * 86_400_000,
-  ).toISOString();
   order.actionRecords.push({
     id: order.actionRecords.length + 1,
     action: "模拟支付成功",
     reason: "客户端原型演示",
     operator: "Telegram Bot",
     createdAt: nowIso,
-    summary: `使用${method}完成支付并开通租赁`,
+    summary: `使用${method}完成支付`,
   });
+
+  if (order.orderKind === "RENEWAL" || order.orderKind === "UPGRADE") {
+    const target = business.rentals.find(
+      (item) => item.id === order.targetRentalId,
+    );
+    if (!target || !["ACTIVE", "QUOTA_USED"].includes(target.rentalStatus)) {
+      throw new Error("原租赁状态已变化");
+    }
+    if (order.orderKind === "RENEWAL") {
+      target.endsAt = new Date(
+        Date.parse(target.endsAt) + order.durationDays * 86_400_000,
+      ).toISOString();
+      if (target.packageMode === "LIMITED") {
+        const quotaByDays = { 30: 2, 60: 4, 90: 6 };
+        target.totalUsageCount += quotaByDays[order.durationDays];
+        target.rentalStatus = "ACTIVE";
+      }
+      if (number?.rentalId === target.id) number.endsAt = target.endsAt;
+      target.actionRecords.push({
+        id: target.actionRecords.length + 1,
+        action: "客户端续租",
+        reason: "权益订单支付成功",
+        operator: "Telegram Bot",
+        createdAt: nowIso,
+        summary: `租期延长${order.durationDays}天`,
+      });
+    } else {
+      target.packageMode = "UNLIMITED";
+      target.totalUsageCount = null;
+      target.rentalStatus = "ACTIVE";
+      target.packageNameSnapshot = `${target.durationDays}天无限次`;
+      target.actionRecords.push({
+        id: target.actionRecords.length + 1,
+        action: "升级无限次",
+        reason: "升级订单支付成功",
+        operator: "Telegram Bot",
+        createdAt: nowIso,
+        summary: "套餐权益已升级为无限次",
+      });
+    }
+    order.rentalStatus = "COMPLETED";
+    client.scene = "RENTAL_DETAIL";
+    client.activeRentalId = target.id;
+    client.activeOrderId = order.id;
+    return { business, client, order, rental: target };
+  }
+
+  if (!number || number.rentalId !== order.id) {
+    throw new Error("号码锁定已失效");
+  }
+  order.rentalStatus = "ACTIVE";
+  order.rentalNo = `GYR${compactUtc(nowIso)}${String(order.id).padStart(4, "0")}`;
+  order.startedAt = nowIso;
+  order.endsAt = new Date(
+    Date.parse(nowIso) + order.durationDays * 86_400_000,
+  ).toISOString();
   number.status = "RENTED";
   number.currentUser = order.userName;
   number.rentalId = order.id;
@@ -286,5 +510,6 @@ export function completeClientPayment(
   number.endsAt = order.endsAt;
   client.scene = "PAYMENT_SUCCESS";
   client.activeOrderId = order.id;
+  client.activeRentalId = order.id;
   return { business, client, order };
 }
