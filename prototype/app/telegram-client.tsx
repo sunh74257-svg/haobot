@@ -16,6 +16,13 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { getRemainingSeconds } from "./prototype-state.mjs";
+import {
+  cancelClientOrder,
+  createPendingOrder,
+  getApplicablePackages,
+  getClientNumbers,
+} from "./telegram-client-state.mjs";
 
 type ClientProps = {
   businessState: any;
@@ -56,6 +63,14 @@ const sceneTitles: Record<string, string> = {
 
 function timeLabel(nowIso: string) {
   return new Date(nowIso).toISOString().slice(11, 16);
+}
+
+function money(value: number) {
+  return `${Number(value).toFixed(2)}U`;
+}
+
+function countdownLabel(seconds: number) {
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function InlineKeyboard({
@@ -192,6 +207,216 @@ function SupportScene({
   );
 }
 
+function NumberCategoryScene({
+  businessState,
+  nowIso,
+  onCategory,
+  onNavigate,
+}: any) {
+  const noFourCount = businessState.numbers.filter(
+    (item: any) => item.category === "NO_FOUR",
+  ).length;
+  const hasFourCount = businessState.numbers.filter(
+    (item: any) => item.category === "HAS_FOUR",
+  ).length;
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        {
+          label: `无4 +888（${noFourCount}）`,
+          onClick: () => onCategory("NO_FOUR", "无4 +888"),
+        },
+        {
+          label: `有4 +888（${hasFourCount}）✅`,
+          onClick: () => onCategory("HAS_FOUR", "有4 +888"),
+        },
+        { label: "🏠 返回首页", scene: "HOME" },
+      ]}
+    >
+      <h3>☎️ 选择号码</h3>
+      <p>🟢 — 可租</p>
+      <p>🔴 — 已租（括号内显示剩余天数）</p>
+      <p>⬇️ 请选择号码类型：</p>
+    </BotMessage>
+  );
+}
+
+function NumberListScene({
+  businessState,
+  clientState,
+  nowIso,
+  onSelect,
+  onPage,
+  onNavigate,
+}: any) {
+  const pageData = getClientNumbers(
+    businessState.numbers,
+    clientState.selectedCategory,
+    clientState.numberPage,
+    5,
+  );
+  const actions: InlineAction[] = pageData.rows.map((number: any) => ({
+    label:
+      number.status === "AVAILABLE"
+        ? `🟢 ${number.phoneNumber}（${number.prices[30]}U/${number.prices[60]}U/${number.prices[90]}U）`
+        : `🔴 ${number.phoneNumber}（暂不可租）`,
+    onClick: () => onSelect(number),
+  }));
+  if (pageData.page > 1) {
+    actions.push({
+      label: "⬅️ 上一页",
+      onClick: () => onPage(pageData.page - 1),
+    });
+  }
+  actions.push({ label: `${pageData.page} / ${pageData.totalPages}` });
+  if (pageData.page < pageData.totalPages) {
+    actions.push({
+      label: "➡️ 下一页",
+      onClick: () => onPage(pageData.page + 1),
+    });
+  }
+  actions.push({ label: "返回分类", scene: "NUMBER_CATEGORY" });
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={actions}
+    >
+      <h3>☎️ 可选号码</h3>
+      <p>
+        当前分类：
+        <strong>
+          {clientState.selectedCategory === "NO_FOUR"
+            ? "无4 +888"
+            : "有4 +888"}
+        </strong>
+      </p>
+      <p>每页展示 5 个号码，请点击号码查看详情。</p>
+    </BotMessage>
+  );
+}
+
+function NumberDetailScene({
+  number,
+  packages,
+  nowIso,
+  onPackage,
+  onNavigate,
+}: any) {
+  const actions: InlineAction[] = packages.map((packageItem: any) => ({
+    label: packageItem.name,
+    onClick: () => onPackage(packageItem),
+  }));
+  actions.push({ label: "返回号码列表", scene: "NUMBER_LIST" });
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={actions}
+    >
+      <h3>📲 号码详情</h3>
+      <p>🟢 可租</p>
+      <div className="tg-phone-number">{number.phoneNumber}</div>
+      <p><strong>价格：</strong></p>
+      <p>30天：{money(number.prices[30])}</p>
+      <p>60天：{money(number.prices[60])}</p>
+      <p>90天：{money(number.prices[90])}</p>
+      <p>无限次每30天额外收费：10.00U</p>
+      <p>请选择租用套餐：</p>
+    </BotMessage>
+  );
+}
+
+function RentalConfirmScene({
+  number,
+  packageItem,
+  nowIso,
+  onConfirm,
+  onNavigate,
+}: any) {
+  const extra =
+    packageItem.mode === "UNLIMITED"
+      ? packageItem.unlimitedExtraFee * (packageItem.durationDays / 30)
+      : 0;
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        {
+          label: "✅ 确认创建订单",
+          tone: "accent",
+          onClick: onConfirm,
+        },
+        { label: "🔄 更换套餐", scene: "NUMBER_DETAIL" },
+        { label: "❌ 取消", scene: "HOME", tone: "danger" },
+      ]}
+    >
+      <h3>⚠️ 确认租赁信息</h3>
+      <p>租赁号码：<strong>{number.phoneNumber}</strong></p>
+      <p>套餐类型：{packageItem.name}</p>
+      <p>租赁时长：{packageItem.durationDays}天</p>
+      <p>
+        可收码次数：
+        {packageItem.mode === "UNLIMITED"
+          ? "不限次数"
+          : `${packageItem.includedUsageCount}次`}
+      </p>
+      <p>应付金额：<strong>{money(packageItem.basePrice + extra)}</strong></p>
+      <div className="tg-info-box">
+        只有成功收到有效 Telegram 验证码后才扣减次数。租赁期间号码不会分配给其他用户。
+      </div>
+    </BotMessage>
+  );
+}
+
+function OrderPendingScene({
+  order,
+  number,
+  balance,
+  nowIso,
+  onCancel,
+  onNavigate,
+}: any) {
+  const remaining = getRemainingSeconds(order.expiresAt, nowIso);
+  const pending = order.rentalStatus === "PENDING_PAYMENT" && remaining > 0;
+  const actions: InlineAction[] = pending
+    ? [
+        { label: "🎟 使用优惠码", scene: "COUPON" },
+        { label: "转账支付", scene: "TRANSFER_PAYMENT" },
+        { label: "OkPay支付", scene: "OKPAY_PAYMENT" },
+        { label: "余额支付", scene: "BALANCE_PAYMENT" },
+        { label: "模拟支付成功", scene: "MOCK_PAYMENT" },
+        { label: "取消订单", onClick: onCancel, tone: "danger" },
+        { label: "🔄 刷新订单", scene: "ORDER_PENDING" },
+      ]
+    : [{ label: "重新选择号码", scene: "NUMBER_CATEGORY" }];
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={actions}
+    >
+      <h3>{pending ? "⏳ 待支付订单" : "⌛ 订单已失效"}</h3>
+      <p>订单号：<strong>{order.orderNo}</strong></p>
+      <p>租赁项目：{number?.phoneNumber}</p>
+      <p>租用时长：{order.durationDays}天</p>
+      <p>套餐类型：{order.packageNameSnapshot}</p>
+      <p>应付金额：<strong>{money(order.payableAmount)}</strong></p>
+      <p>订单状态：{pending ? "待支付" : "已过期或取消"}</p>
+      <p>您当前余额：{money(balance)}</p>
+      {pending && (
+        <div className="tg-countdown">
+          <span>订单剩余时间</span>
+          <strong>{countdownLabel(remaining)}</strong>
+        </div>
+      )}
+    </BotMessage>
+  );
+}
+
 function PlaceholderScene({
   scene,
   nowIso,
@@ -217,6 +442,8 @@ function PlaceholderScene({
 }
 
 export default function TelegramClientPrototype({
+  businessState,
+  setBusinessState,
   clientState,
   setClientState,
   nowIso,
@@ -233,6 +460,92 @@ export default function TelegramClientPrototype({
       scene,
       lastUserMessage: label,
     }));
+  };
+  const selectedNumber = businessState.numbers.find(
+    (item: any) => item.id === clientState.selectedNumberId,
+  );
+  const selectedPackage = businessState.packages.find(
+    (item: any) => item.id === clientState.selectedPackageId,
+  );
+  const activeOrder = businessState.rentals.find(
+    (item: any) => item.id === clientState.activeOrderId,
+  );
+  const applicablePackages = selectedNumber
+    ? getApplicablePackages(businessState.packages, selectedNumber.id)
+    : [];
+
+  const selectCategory = (category: string, label: string) => {
+    setClientState((current: any) => ({
+      ...current,
+      selectedCategory: category,
+      numberPage: 1,
+      scene: "NUMBER_LIST",
+      lastUserMessage: label,
+    }));
+  };
+
+  const selectNumber = (number: any) => {
+    if (number.status !== "AVAILABLE") {
+      setToast("该号码正在租赁中，暂时无法选择");
+      return;
+    }
+    setClientState((current: any) => ({
+      ...current,
+      selectedNumberId: number.id,
+      selectedPackageId: null,
+      scene: "NUMBER_DETAIL",
+      lastUserMessage: number.phoneNumber,
+    }));
+  };
+
+  const selectPackage = (packageItem: any) => {
+    setClientState((current: any) => ({
+      ...current,
+      selectedPackageId: packageItem.id,
+      scene: "RENTAL_CONFIRM",
+      lastUserMessage: packageItem.name,
+    }));
+  };
+
+  const confirmOrder = () => {
+    try {
+      const result = createPendingOrder(
+        businessState,
+        clientState,
+        selectedNumber.id,
+        selectedPackage.id,
+        nowIso,
+      );
+      setBusinessState(result.business);
+      setClientState({
+        ...result.client,
+        lastUserMessage: "✅ 确认创建订单",
+      });
+    } catch (error: any) {
+      setToast(error.message);
+    }
+  };
+
+  const cancelOrder = () => {
+    try {
+      setBusinessState(
+        cancelClientOrder(
+          businessState,
+          activeOrder.id,
+          "用户在客户端取消",
+          nowIso,
+        ),
+      );
+      setClientState((current: any) => ({
+        ...current,
+        activeOrderId: null,
+        scene: "HOME",
+        lastUserMessage: "取消订单",
+      }));
+      setToast("订单已取消，号码已释放");
+    } catch (error: any) {
+      setToast(error.message);
+    }
   };
 
   useEffect(() => {
@@ -313,7 +626,71 @@ export default function TelegramClientPrototype({
               onToast={setToast}
             />
           )}
-          {!["HOME", "RULES", "SUPPORT"].includes(clientState.scene) && (
+          {clientState.scene === "NUMBER_CATEGORY" && (
+            <NumberCategoryScene
+              businessState={businessState}
+              nowIso={nowIso}
+              onCategory={selectCategory}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "NUMBER_LIST" && (
+            <NumberListScene
+              businessState={businessState}
+              clientState={clientState}
+              nowIso={nowIso}
+              onSelect={selectNumber}
+              onPage={(numberPage: number) =>
+                setClientState((current: any) => ({
+                  ...current,
+                  numberPage,
+                }))
+              }
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "NUMBER_DETAIL" && selectedNumber && (
+            <NumberDetailScene
+              number={selectedNumber}
+              packages={applicablePackages}
+              nowIso={nowIso}
+              onPackage={selectPackage}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "RENTAL_CONFIRM" &&
+            selectedNumber &&
+            selectedPackage && (
+              <RentalConfirmScene
+                number={selectedNumber}
+                packageItem={selectedPackage}
+                nowIso={nowIso}
+                onConfirm={confirmOrder}
+                onNavigate={navigate}
+              />
+            )}
+          {clientState.scene === "ORDER_PENDING" && activeOrder && (
+            <OrderPendingScene
+              order={activeOrder}
+              number={businessState.numbers.find(
+                (item: any) => item.id === activeOrder.numberId,
+              )}
+              balance={clientState.balance}
+              nowIso={nowIso}
+              onCancel={cancelOrder}
+              onNavigate={navigate}
+            />
+          )}
+          {![
+            "HOME",
+            "RULES",
+            "SUPPORT",
+            "NUMBER_CATEGORY",
+            "NUMBER_LIST",
+            "NUMBER_DETAIL",
+            "RENTAL_CONFIRM",
+            "ORDER_PENDING",
+          ].includes(clientState.scene) && (
             <PlaceholderScene
               scene={clientState.scene}
               nowIso={nowIso}

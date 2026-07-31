@@ -3,6 +3,8 @@ import test from "node:test";
 
 import { createPrototypeState } from "../app/prototype-state.mjs";
 import {
+  cancelClientOrder,
+  createPendingOrder,
   createTelegramClientState,
   getApplicablePackages,
   getClientNumbers,
@@ -72,4 +74,60 @@ test("applicable packages respect status and selected-number scope", () => {
   const packages = getApplicablePackages(business.packages, 16);
 
   assert.deepEqual(packages.map((item) => item.id), [1, 2, 3, 4]);
+});
+
+test("creating a client order locks an available number for ten minutes", () => {
+  const business = createPrototypeState();
+  const client = createTelegramClientState();
+  const nowIso = "2026-07-30T08:25:40Z";
+
+  const result = createPendingOrder(business, client, 16, 1, nowIso);
+  const number = result.business.numbers.find((item) => item.id === 16);
+
+  assert.equal(number.status, "LOCKED");
+  assert.equal(number.rentalId, result.order.id);
+  assert.equal(result.order.rentalStatus, "PENDING_PAYMENT");
+  assert.equal(result.order.payableAmount, 65);
+  assert.equal(
+    Date.parse(result.order.expiresAt) - Date.parse(nowIso),
+    600_000,
+  );
+  assert.equal(result.client.activeOrderId, result.order.id);
+});
+
+test("creating an order rejects a rented number", () => {
+  assert.throws(
+    () =>
+      createPendingOrder(
+        createPrototypeState(),
+        createTelegramClientState(),
+        1,
+        1,
+        "2026-07-30T08:25:40Z",
+      ),
+    /暂不可租/,
+  );
+});
+
+test("cancelling a pending client order releases its number", () => {
+  const pending = createPendingOrder(
+    createPrototypeState(),
+    createTelegramClientState(),
+    16,
+    1,
+    "2026-07-30T08:25:40Z",
+  );
+
+  const next = cancelClientOrder(
+    pending.business,
+    pending.order.id,
+    "用户取消",
+    "2026-07-30T08:26:40Z",
+  );
+  const order = next.rentals.find((item) => item.id === pending.order.id);
+  const number = next.numbers.find((item) => item.id === 16);
+
+  assert.equal(order.rentalStatus, "CANCELLED");
+  assert.equal(number.status, "AVAILABLE");
+  assert.equal(number.rentalId, null);
 });
