@@ -202,3 +202,89 @@ export function cancelClientOrder(
   if (number?.rentalId === order.id) releaseNumber(number);
   return business;
 }
+
+export function applyClientCoupon(businessState, orderId, code) {
+  const business = structuredClone(businessState);
+  const order = business.rentals.find((item) => item.id === orderId);
+  if (!order || order.rentalStatus !== "PENDING_PAYMENT") {
+    throw new Error("当前订单不可使用优惠码");
+  }
+  if (order.couponCode) {
+    throw new Error("该订单已经使用优惠码");
+  }
+  if ((code ?? "").trim().toUpperCase() !== "QTDAY10") {
+    throw new Error("优惠码不存在或已经失效");
+  }
+  order.couponCode = "QTDAY10";
+  order.discountAmount = Math.min(
+    10,
+    Number(order.originalAmount) + Number(order.extraAmount),
+  );
+  order.payableAmount = getClientOrderTotal(order);
+  return business;
+}
+
+export function rechargeClientBalance(clientState, amount) {
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    throw new Error("充值金额必须大于0");
+  }
+  const client = structuredClone(clientState);
+  client.balance = Number(client.balance) + numericAmount;
+  return client;
+}
+
+export function completeClientPayment(
+  businessState,
+  clientState,
+  orderId,
+  method,
+  nowIso,
+) {
+  const business = structuredClone(businessState);
+  const client = structuredClone(clientState);
+  const order = business.rentals.find((item) => item.id === orderId);
+  if (!order || order.rentalStatus !== "PENDING_PAYMENT") {
+    throw new Error("当前订单不可支付");
+  }
+  if (Date.parse(order.expiresAt) <= Date.parse(nowIso)) {
+    throw new Error("订单已超时");
+  }
+  if (method === "BALANCE") {
+    if (client.balance < order.payableAmount) {
+      throw new Error("余额不足");
+    }
+    client.balance -= order.payableAmount;
+  }
+
+  const number = business.numbers.find((item) => item.id === order.numberId);
+  if (!number || number.rentalId !== order.id) {
+    throw new Error("号码锁定已失效");
+  }
+  order.paymentMethod = method;
+  order.paymentStatus = "PAID";
+  order.paidAmount = order.payableAmount;
+  order.paidAt = nowIso;
+  order.rentalStatus = "ACTIVE";
+  order.rentalNo = `GYR${compactUtc(nowIso)}${String(order.id).padStart(4, "0")}`;
+  order.startedAt = nowIso;
+  order.endsAt = new Date(
+    Date.parse(nowIso) + order.durationDays * 86_400_000,
+  ).toISOString();
+  order.actionRecords.push({
+    id: order.actionRecords.length + 1,
+    action: "模拟支付成功",
+    reason: "客户端原型演示",
+    operator: "Telegram Bot",
+    createdAt: nowIso,
+    summary: `使用${method}完成支付并开通租赁`,
+  });
+  number.status = "RENTED";
+  number.currentUser = order.userName;
+  number.rentalId = order.id;
+  number.startedAt = order.startedAt;
+  number.endsAt = order.endsAt;
+  client.scene = "PAYMENT_SUCCESS";
+  client.activeOrderId = order.id;
+  return { business, client, order };
+}

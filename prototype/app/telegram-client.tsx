@@ -18,10 +18,13 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { getRemainingSeconds } from "./prototype-state.mjs";
 import {
+  applyClientCoupon,
   cancelClientOrder,
+  completeClientPayment,
   createPendingOrder,
   getApplicablePackages,
   getClientNumbers,
+  rechargeClientBalance,
 } from "./telegram-client-state.mjs";
 
 type ClientProps = {
@@ -377,7 +380,9 @@ function OrderPendingScene({
   number,
   balance,
   nowIso,
+  refreshing,
   onCancel,
+  onRefresh,
   onNavigate,
 }: any) {
   const remaining = getRemainingSeconds(order.expiresAt, nowIso);
@@ -390,7 +395,10 @@ function OrderPendingScene({
         { label: "余额支付", scene: "BALANCE_PAYMENT" },
         { label: "模拟支付成功", scene: "MOCK_PAYMENT" },
         { label: "取消订单", onClick: onCancel, tone: "danger" },
-        { label: "🔄 刷新订单", scene: "ORDER_PENDING" },
+        {
+          label: refreshing ? "正在刷新订单…" : "🔄 刷新订单",
+          onClick: refreshing ? undefined : onRefresh,
+        },
       ]
     : [{ label: "重新选择号码", scene: "NUMBER_CATEGORY" }];
   return (
@@ -413,6 +421,226 @@ function OrderPendingScene({
           <strong>{countdownLabel(remaining)}</strong>
         </div>
       )}
+    </BotMessage>
+  );
+}
+
+function CouponScene({
+  order,
+  code,
+  setCode,
+  nowIso,
+  onApply,
+  onNavigate,
+}: any) {
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        { label: "✅ 使用优惠码", onClick: onApply, tone: "accent" },
+        { label: "返回订单", scene: "ORDER_PENDING" },
+      ]}
+    >
+      <h3>🎟 使用优惠码</h3>
+      <p>订单原价：{money(order.originalAmount + order.extraAmount)}</p>
+      <label className="tg-input-label">
+        <span>请输入优惠码</span>
+        <input
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          placeholder="例如 QTDAY10"
+        />
+      </label>
+      <p className="tg-hint">演示有效优惠码：QTDAY10，固定减免 10U。</p>
+    </BotMessage>
+  );
+}
+
+function RechargeScene({
+  balance,
+  customAmount,
+  setCustomAmount,
+  nowIso,
+  onRecharge,
+  onNavigate,
+}: any) {
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        ...[10, 50, 100, 200].map((amount) => ({
+          label: `${amount}U`,
+          onClick: () => onRecharge(amount),
+        })),
+        {
+          label: "模拟充值100U",
+          onClick: () => onRecharge(100),
+          tone: "accent" as const,
+        },
+        { label: "返回订单", scene: "ORDER_PENDING" },
+      ]}
+    >
+      <h3>💰 余额充值</h3>
+      <p>当前余额：<strong>{money(balance)}</strong></p>
+      <p>请选择充值金额，或输入自定义金额：</p>
+      <label className="tg-input-label">
+        <span>自定义金额</span>
+        <div className="tg-inline-input">
+          <input
+            type="number"
+            min={1}
+            value={customAmount}
+            onChange={(event) => setCustomAmount(event.target.value)}
+            placeholder="输入U金额"
+          />
+          <button onClick={() => onRecharge(Number(customAmount))}>充值</button>
+        </div>
+      </label>
+    </BotMessage>
+  );
+}
+
+function BalancePaymentScene({
+  order,
+  balance,
+  nowIso,
+  loading,
+  onPay,
+  onNavigate,
+}: any) {
+  const enough = balance >= order.payableAmount;
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={
+        enough
+          ? [
+              {
+                label: loading ? "处理中…" : `确认支付 ${money(order.payableAmount)}`,
+                onClick: loading ? undefined : onPay,
+                tone: "accent",
+              },
+              { label: "返回订单", scene: "ORDER_PENDING" },
+            ]
+          : [
+              { label: "💰 立即充值", scene: "RECHARGE", tone: "accent" },
+              { label: "返回订单", scene: "ORDER_PENDING" },
+            ]
+      }
+    >
+      <h3>{enough ? "💰 确认余额支付" : "❌ 余额不足"}</h3>
+      <p>当前余额：{money(balance)}</p>
+      <p>应付金额：{money(order.payableAmount)}</p>
+      {!enough && (
+        <p>还需充值：<strong>{money(order.payableAmount - balance)}</strong></p>
+      )}
+      {enough && <p>确定使用余额支付 {money(order.payableAmount)} 吗？</p>}
+      {loading && <div className="tg-loading-line"><i />支付处理中，请稍候…</div>}
+    </BotMessage>
+  );
+}
+
+function TransferPaymentScene({
+  order,
+  nowIso,
+  loading,
+  onPay,
+  onCopy,
+  onNavigate,
+}: any) {
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        { label: "复制地址", onClick: () => onCopy("TQ7DAYXXXXXXXXXXXXXXX888") },
+        { label: "复制金额", onClick: () => onCopy(String(order.payableAmount)) },
+        { label: "我已完成转账", onClick: () => onNavigate("ORDER_PENDING", "已完成转账") },
+        {
+          label: loading ? "正在查询链上交易…" : "模拟到账",
+          onClick: loading ? undefined : onPay,
+          tone: "accent",
+        },
+        { label: "返回订单", scene: "ORDER_PENDING" },
+      ]}
+    >
+      <h3>💳 USDT转账支付</h3>
+      <p>订单号：{order.orderNo}</p>
+      <p>应付金额：<strong>{order.payableAmount.toFixed(2)} USDT</strong></p>
+      <p>网络：TRON TRC20</p>
+      <div className="tg-address">TQ7DAYXXXXXXXXXXXXXXX888</div>
+      <p>请严格按照订单金额转账，到账后将自动开通。</p>
+      {loading && <div className="tg-loading-line"><i />正在查询链上交易…</div>}
+    </BotMessage>
+  );
+}
+
+function OkPayScene({
+  order,
+  nowIso,
+  loading,
+  onPay,
+  onNavigate,
+}: any) {
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        {
+          label: loading ? "正在确认OkPay付款…" : "模拟OkPay支付完成",
+          onClick: loading ? undefined : onPay,
+          tone: "accent",
+        },
+        { label: "返回订单", scene: "ORDER_PENDING" },
+      ]}
+    >
+      <h3>🟣 OkPay支付</h3>
+      <p>订单号：{order.orderNo}</p>
+      <p>应付金额：<strong>{money(order.payableAmount)}</strong></p>
+      <div className="tg-info-box">
+        这是内部演示页面，不会跳转或调用真实 OkPay。
+      </div>
+      {loading && <div className="tg-loading-line"><i />正在确认模拟付款…</div>}
+    </BotMessage>
+  );
+}
+
+function PaymentSuccessScene({
+  rental,
+  number,
+  nowIso,
+  onNavigate,
+}: any) {
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        { label: "📩 接收验证码", scene: "CODE_CONFIRM", tone: "accent" },
+        { label: "📲 查看号码", scene: "RENTAL_DETAIL" },
+        { label: "🔄 续租号码", scene: "RENEWAL" },
+        ...(rental.packageMode === "LIMITED"
+          ? [{ label: "♾ 升级无限次", scene: "UPGRADE_UNLIMITED" }]
+          : []),
+        { label: "📋 使用记录", scene: "USAGE_RECORDS" },
+        { label: "🏠 返回首页", scene: "HOME" },
+      ]}
+    >
+      <h3>🎉 号码租赁成功</h3>
+      <p>租赁号码：<strong>{number.phoneNumber}</strong></p>
+      <p>套餐类型：{rental.packageNameSnapshot}</p>
+      <p>租赁开始时间：{rental.startedAt.slice(0, 16).replace("T", " ")}</p>
+      <p>租赁到期时间：{rental.endsAt.slice(0, 16).replace("T", " ")}</p>
+      <p>
+        可收码次数：
+        {rental.totalUsageCount == null ? "不限次数" : `${rental.totalUsageCount}次`}
+      </p>
+      <p>已使用次数：{rental.usedUsageCount}次</p>
+      <p>租赁状态：<strong>使用中</strong></p>
     </BotMessage>
   );
 }
@@ -452,6 +680,9 @@ export default function TelegramClientPrototype({
   const [menuOpen, setMenuOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(true);
   const [toast, setToast] = useState("");
+  const [couponCode, setCouponCode] = useState("");
+  const [customRecharge, setCustomRecharge] = useState("");
+  const [loading, setLoading] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const navigate = (scene: string, label: string) => {
@@ -548,6 +779,79 @@ export default function TelegramClientPrototype({
     }
   };
 
+  const applyCoupon = () => {
+    try {
+      const next = applyClientCoupon(
+        businessState,
+        activeOrder.id,
+        couponCode,
+      );
+      setBusinessState(next);
+      setClientState((current: any) => ({
+        ...current,
+        appliedCoupon: "QTDAY10",
+        scene: "ORDER_PENDING",
+        lastUserMessage: "使用优惠码 QTDAY10",
+      }));
+      setToast("优惠码使用成功，已减免10U");
+    } catch (error: any) {
+      setToast(error.message);
+    }
+  };
+
+  const recharge = (amount: number) => {
+    try {
+      const next = rechargeClientBalance(clientState, amount);
+      setClientState({
+        ...next,
+        scene: "RECHARGE",
+        lastUserMessage: `模拟充值 ${amount}U`,
+      });
+      setCustomRecharge("");
+      setToast(`模拟充值成功，余额增加 ${money(amount)}`);
+    } catch (error: any) {
+      setToast(error.message);
+    }
+  };
+
+  const completePayment = async (method: string, delay: number) => {
+    if (!activeOrder || loading) return;
+    setLoading(method);
+    await new Promise((resolve) => window.setTimeout(resolve, delay));
+    try {
+      const result = completeClientPayment(
+        businessState,
+        clientState,
+        activeOrder.id,
+        method,
+        nowIso,
+      );
+      setBusinessState(result.business);
+      setClientState({
+        ...result.client,
+        lastUserMessage: "模拟支付成功",
+      });
+      setToast("模拟支付成功，号码租赁已开通");
+    } catch (error: any) {
+      setToast(error.message);
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const copyValue = (value: string) => {
+    void navigator.clipboard?.writeText(value);
+    setToast("已复制到剪贴板");
+  };
+
+  const refreshOrder = async () => {
+    if (loading) return;
+    setLoading("REFRESH");
+    await new Promise((resolve) => window.setTimeout(resolve, 800));
+    setLoading("");
+    setToast("订单状态已更新");
+  };
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
@@ -613,6 +917,7 @@ export default function TelegramClientPrototype({
             <HomeScene
               balance={clientState.balance}
               nowIso={nowIso}
+              refreshing={loading === "REFRESH"}
               onNavigate={navigate}
             />
           )}
@@ -678,9 +983,83 @@ export default function TelegramClientPrototype({
               balance={clientState.balance}
               nowIso={nowIso}
               onCancel={cancelOrder}
+              onRefresh={refreshOrder}
               onNavigate={navigate}
             />
           )}
+          {clientState.scene === "COUPON" && activeOrder && (
+            <CouponScene
+              order={activeOrder}
+              code={couponCode}
+              setCode={setCouponCode}
+              nowIso={nowIso}
+              onApply={applyCoupon}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "RECHARGE" && (
+            <RechargeScene
+              balance={clientState.balance}
+              customAmount={customRecharge}
+              setCustomAmount={setCustomRecharge}
+              nowIso={nowIso}
+              onRecharge={recharge}
+              onNavigate={navigate}
+            />
+          )}
+          {["BALANCE_PAYMENT", "BALANCE_INSUFFICIENT"].includes(
+            clientState.scene,
+          ) &&
+            activeOrder && (
+              <BalancePaymentScene
+                order={activeOrder}
+                balance={clientState.balance}
+                nowIso={nowIso}
+                loading={loading === "BALANCE"}
+                onPay={() => completePayment("BALANCE", 1200)}
+                onNavigate={navigate}
+              />
+            )}
+          {clientState.scene === "TRANSFER_PAYMENT" && activeOrder && (
+            <TransferPaymentScene
+              order={activeOrder}
+              nowIso={nowIso}
+              loading={loading === "TRANSFER"}
+              onPay={() => completePayment("TRANSFER", 1500)}
+              onCopy={copyValue}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "OKPAY_PAYMENT" && activeOrder && (
+            <OkPayScene
+              order={activeOrder}
+              nowIso={nowIso}
+              loading={loading === "OKPAY"}
+              onPay={() => completePayment("OKPAY", 1200)}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "MOCK_PAYMENT" && activeOrder && (
+            <OkPayScene
+              order={activeOrder}
+              nowIso={nowIso}
+              loading={loading === "OKPAY"}
+              onPay={() => completePayment("OKPAY", 900)}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "PAYMENT_SUCCESS" &&
+            activeOrder &&
+            activeOrder.rentalStatus === "ACTIVE" && (
+              <PaymentSuccessScene
+                rental={activeOrder}
+                number={businessState.numbers.find(
+                  (item: any) => item.id === activeOrder.numberId,
+                )}
+                nowIso={nowIso}
+                onNavigate={navigate}
+              />
+            )}
           {![
             "HOME",
             "RULES",
@@ -690,6 +1069,14 @@ export default function TelegramClientPrototype({
             "NUMBER_DETAIL",
             "RENTAL_CONFIRM",
             "ORDER_PENDING",
+            "COUPON",
+            "RECHARGE",
+            "BALANCE_PAYMENT",
+            "BALANCE_INSUFFICIENT",
+            "TRANSFER_PAYMENT",
+            "OKPAY_PAYMENT",
+            "MOCK_PAYMENT",
+            "PAYMENT_SUCCESS",
           ].includes(clientState.scene) && (
             <PlaceholderScene
               scene={clientState.scene}

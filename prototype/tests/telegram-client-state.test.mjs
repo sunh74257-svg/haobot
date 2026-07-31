@@ -3,12 +3,15 @@ import test from "node:test";
 
 import { createPrototypeState } from "../app/prototype-state.mjs";
 import {
+  applyClientCoupon,
   cancelClientOrder,
+  completeClientPayment,
   createPendingOrder,
   createTelegramClientState,
   getApplicablePackages,
   getClientNumbers,
   loadPersistedPrototype,
+  rechargeClientBalance,
   serializePrototype,
 } from "../app/telegram-client-state.mjs";
 
@@ -130,4 +133,110 @@ test("cancelling a pending client order releases its number", () => {
   assert.equal(order.rentalStatus, "CANCELLED");
   assert.equal(number.status, "AVAILABLE");
   assert.equal(number.rentalId, null);
+});
+
+test("QTDAY10 discounts a pending order once", () => {
+  const pending = createPendingOrder(
+    createPrototypeState(),
+    createTelegramClientState(),
+    16,
+    1,
+    "2026-07-30T08:25:40Z",
+  );
+
+  const discounted = applyClientCoupon(
+    pending.business,
+    pending.order.id,
+    "QTDAY10",
+  );
+  const order = discounted.rentals.find(
+    (item) => item.id === pending.order.id,
+  );
+
+  assert.equal(order.discountAmount, 10);
+  assert.equal(order.payableAmount, 55);
+  assert.throws(
+    () => applyClientCoupon(discounted, order.id, "QTDAY10"),
+    /已经使用/,
+  );
+});
+
+test("invalid coupon leaves the order unchanged", () => {
+  const pending = createPendingOrder(
+    createPrototypeState(),
+    createTelegramClientState(),
+    16,
+    1,
+    "2026-07-30T08:25:40Z",
+  );
+
+  assert.throws(
+    () => applyClientCoupon(pending.business, pending.order.id, "BADCODE"),
+    /不存在/,
+  );
+  assert.equal(pending.order.payableAmount, 65);
+});
+
+test("recharge adds a positive amount to the client balance", () => {
+  const client = rechargeClientBalance(createTelegramClientState(), 100);
+
+  assert.equal(client.balance, 100);
+  assert.throws(
+    () => rechargeClientBalance(client, 0),
+    /充值金额/,
+  );
+});
+
+test("balance payment deducts balance and activates the rental", () => {
+  const nowIso = "2026-07-30T08:25:40Z";
+  const pending = createPendingOrder(
+    createPrototypeState(),
+    { ...createTelegramClientState(), balance: 100 },
+    16,
+    1,
+    nowIso,
+  );
+
+  const result = completeClientPayment(
+    pending.business,
+    pending.client,
+    pending.order.id,
+    "BALANCE",
+    nowIso,
+  );
+  const rental = result.business.rentals.find(
+    (item) => item.id === pending.order.id,
+  );
+  const number = result.business.numbers.find((item) => item.id === 16);
+
+  assert.equal(result.client.balance, 35);
+  assert.equal(rental.paymentStatus, "PAID");
+  assert.equal(rental.rentalStatus, "ACTIVE");
+  assert.equal(number.status, "RENTED");
+  assert.equal(
+    Date.parse(rental.endsAt) - Date.parse(nowIso),
+    30 * 86_400_000,
+  );
+});
+
+test("balance payment rejects an insufficient balance", () => {
+  const pending = createPendingOrder(
+    createPrototypeState(),
+    createTelegramClientState(),
+    16,
+    1,
+    "2026-07-30T08:25:40Z",
+  );
+
+  assert.throws(
+    () =>
+      completeClientPayment(
+        pending.business,
+        pending.client,
+        pending.order.id,
+        "BALANCE",
+        "2026-07-30T08:25:40Z",
+      ),
+    /余额不足/,
+  );
 });
