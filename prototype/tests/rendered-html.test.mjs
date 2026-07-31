@@ -121,3 +121,24 @@ test("admin shell exposes a same-address telegram client entry", async () => {
   assert.match(html, /客户端原型/);
   assert.doesNotMatch(html, /href="\/bot"/);
 });
+
+test("telegram client provides android chat chrome and custom keyboard", async () => {
+  const clientSource = await readFile(
+    new URL("../app/telegram-client.tsx", import.meta.url),
+    "utf8",
+  );
+  const css = await readFile(
+    new URL("../app/globals.css", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(clientSource, /七天号码助手/);
+  assert.match(clientSource, /@qtdb_number_bot/);
+  assert.match(clientSource, /💎 号码租赁/);
+  assert.match(clientSource, /👤 我的号码/);
+  assert.match(clientSource, /📋 我的订单/);
+  assert.match(clientSource, /🏠 返回首页/);
+  assert.match(clientSource, /返回后台/);
+  assert.match(css, /@media \(max-width: 520px\)/);
+  assert.match(css, /100dvh/);
+});
