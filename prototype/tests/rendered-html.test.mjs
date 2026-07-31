@@ -36,6 +36,7 @@ test("server-renders the focused number-rental admin prototype", async () => {
   assert.match(html, /租赁管理/);
   assert.match(html, /可租号码/);
   assert.match(html, /最近租赁/);
+  assert.match(html, /恢复演示数据/);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape|react-loading-skeleton/i);
 });
 
@@ -61,4 +62,54 @@ test("resource management exposes number and package tabs", async () => {
   assert.match(source, /<span>号码池<\/span>/);
   assert.match(source, /<span>套餐配置<\/span>/);
   assert.match(source, /type ResourceTab = "numbers" \| "packages"/);
+});
+
+test("prototype UI wires timed synchronization and controlled pagination", async () => {
+  const source = await readFile(
+    new URL("../app/rental-admin.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(source, /synchronizeTimedState/);
+  assert.match(source, /getOverviewMetrics/);
+  assert.match(source, /pageSize/);
+  assert.doesNotMatch(source, />08:20</);
+});
+
+test("number pool UI exposes safe category, lock, and import behavior", async () => {
+  const source = await readFile(
+    new URL("../app/rental-admin.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(source, /根据号码自动识别/);
+  assert.match(source, /查看待支付订单/);
+  assert.match(source, /buildImportedNumbers/);
+  assert.match(source, /validateNumberDraft/);
+});
+
+test("package UI exposes sortable, inspectable, status-aware number scope", async () => {
+  const source = await readFile(
+    new URL("../app/rental-admin.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(source, /套餐排序/);
+  assert.match(source, /筛选号码状态/);
+  assert.match(source, /查看号码/);
+  assert.match(source, /停用套餐/);
+  assert.match(source, /启用套餐/);
+});
+
+test("rental UI exposes working filters and explicit admin action risks", async () => {
+  const source = await readFile(
+    new URL("../app/rental-admin.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(source, /filterRentals/);
+  assert.match(source, /后台免费调整/);
+  assert.match(source, /不自动退款/);
+  assert.match(source, /packageNameSnapshot/);
+  assert.doesNotMatch(source, /自定义列/);
 });

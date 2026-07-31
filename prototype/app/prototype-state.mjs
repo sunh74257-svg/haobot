@@ -59,7 +59,12 @@ export function createPrototypeState() {
         item.id === 5 ? [2, 6, 9, 10] :
         [],
     })),
-    rentals: rentalFixtures,
+    rentals: rentalFixtures.map((item) => ({
+      ...item,
+      packageNameSnapshot:
+        packageFixtures.find((packageItem) => packageItem.id === item.packageId)
+          ?.name ?? `${item.durationDays}天套餐`,
+    })),
   });
 }
 
@@ -82,6 +87,85 @@ export function filterNumbers(numbers, filters = {}) {
   return sortNumbersByPriority(filtered);
 }
 
+export function deriveNumberCategory(phoneNumber) {
+  return phoneNumber.includes("4") ? "HAS_FOUR" : "NO_FOUR";
+}
+
+export function validateNumberDraft(draft, numbers, editingId = null) {
+  const errors = {};
+  if (!/^\+\d{3}\s\d{4}\s\d{4}$/.test(draft.phoneNumber ?? "")) {
+    errors.phoneNumber = "号码格式不正确";
+  } else if (
+    numbers.some(
+      (item) =>
+        item.phoneNumber === draft.phoneNumber && item.id !== editingId,
+    )
+  ) {
+    errors.phoneNumber = "号码已存在";
+  }
+  if (!Number.isInteger(draft.priority) || draft.priority < 1) {
+    errors.priority = "优先级必须为大于等于1的整数";
+  }
+  const priceValues = [30, 60, 90].map((days) =>
+    Number(draft.prices?.[days]),
+  );
+  if (priceValues.some((price) => !Number.isFinite(price) || price < 0)) {
+    errors.prices = "租期价格不能小于0";
+  }
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    category: deriveNumberCategory(draft.phoneNumber ?? ""),
+  };
+}
+
+export function buildImportedNumbers(
+  content,
+  existingNumbers,
+  nextId,
+  createdAt,
+) {
+  const existing = new Set(existingNumbers.map((item) => item.phoneNumber));
+  const seen = new Set(existing);
+  const created = [];
+  const duplicates = [];
+  const invalid = [];
+  const lines = content
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  for (const phoneNumber of lines) {
+    if (!/^\+\d{3}\s\d{4}\s\d{4}$/.test(phoneNumber)) {
+      invalid.push(phoneNumber);
+      continue;
+    }
+    if (seen.has(phoneNumber)) {
+      duplicates.push(phoneNumber);
+      continue;
+    }
+    seen.add(phoneNumber);
+    created.push({
+      id: nextId + created.length,
+      phoneNumber,
+      countryCode: phoneNumber.slice(0, 4),
+      category: deriveNumberCategory(phoneNumber),
+      status: "AVAILABLE",
+      priority: 100,
+      prices: { 30: 65, 60: 130, 90: 195 },
+      currentUser: null,
+      rentalId: null,
+      startedAt: null,
+      endsAt: null,
+      rentalCount: 0,
+      revenue: 0,
+      createdAt,
+    });
+  }
+
+  return { created, duplicates, invalid };
+}
+
 export function toggleFilteredSelection(currentIds, filteredIds, checked) {
   const next = new Set(currentIds);
   for (const id of filteredIds) {
@@ -91,18 +175,143 @@ export function toggleFilteredSelection(currentIds, filteredIds, checked) {
   return [...next].sort((a, b) => a - b);
 }
 
+export function filterRentals(rentals, numbers, filters = {}) {
+  const keyword = (filters.keyword ?? "").trim();
+  return rentals.filter((rental) => {
+    const number = numbers.find((item) => item.id === rental.numberId);
+    const matchesTab =
+      !filters.tab ||
+      filters.tab === "all" ||
+      (filters.tab === "pending" &&
+        rental.rentalStatus === "PENDING_PAYMENT") ||
+      (filters.tab === "expiring" &&
+        ["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus) &&
+        getDaysLeft(rental.endsAt, filters.nowIso) <= 7);
+    const matchesKeyword =
+      !keyword ||
+      rental.orderNo.includes(keyword) ||
+      (rental.rentalNo ?? "").includes(keyword) ||
+      rental.userName.includes(keyword) ||
+      (number?.phoneNumber ?? "").includes(keyword);
+    const matchesMode =
+      !filters.packageMode || rental.packageMode === filters.packageMode;
+    const matchesPayment =
+      !filters.paymentMethod ||
+      rental.paymentMethod === filters.paymentMethod;
+    return matchesTab && matchesKeyword && matchesMode && matchesPayment;
+  });
+}
+
+export function paginateRows(rows, requestedPage = 1, pageSize = 10) {
+  const safePageSize = Math.max(1, Number(pageSize) || 10);
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const page = Math.min(Math.max(1, Number(requestedPage) || 1), totalPages);
+  const start = (page - 1) * safePageSize;
+  return {
+    rows: rows.slice(start, start + safePageSize),
+    page,
+    pageSize: safePageSize,
+    total,
+    totalPages,
+  };
+}
+
 export function formatDateTime(value) {
   if (!value) return "—";
   return new Date(value).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
 }
 
-function appendRecord(rental, action, reason, summary) {
+export function getRemainingSeconds(expiresAt, nowIso) {
+  if (!expiresAt) return 0;
+  return Math.max(
+    0,
+    Math.ceil((Date.parse(expiresAt) - Date.parse(nowIso)) / 1000),
+  );
+}
+
+export function getDaysLeft(endsAt, nowIso) {
+  if (!endsAt) return 0;
+  return Math.max(
+    0,
+    Math.ceil((Date.parse(endsAt) - Date.parse(nowIso)) / 86_400_000),
+  );
+}
+
+function clearNumberBinding(number) {
+  number.status = "AVAILABLE";
+  number.currentUser = null;
+  number.rentalId = null;
+  number.startedAt = null;
+  number.endsAt = null;
+}
+
+export function synchronizeTimedState(state, nowIso) {
+  const next = structuredClone(state);
+  next.now = nowIso;
+
+  for (const rental of next.rentals) {
+    const number = next.numbers.find((item) => item.id === rental.numberId);
+    if (
+      rental.rentalStatus === "PENDING_PAYMENT" &&
+      rental.expiresAt &&
+      Date.parse(rental.expiresAt) <= Date.parse(nowIso)
+    ) {
+      rental.rentalStatus = "EXPIRED";
+      if (number?.rentalId === rental.id) clearNumberBinding(number);
+      continue;
+    }
+
+    if (
+      ["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus) &&
+      rental.endsAt &&
+      Date.parse(rental.endsAt) <= Date.parse(nowIso)
+    ) {
+      rental.rentalStatus = "EXPIRED";
+      if (number?.rentalId === rental.id) clearNumberBinding(number);
+    }
+  }
+
+  return next;
+}
+
+export function getOverviewMetrics(state, nowIso) {
+  const statusCounts = state.numbers.reduce((counts, number) => {
+    counts[number.status] = (counts[number.status] ?? 0) + 1;
+    return counts;
+  }, {});
+  const today = nowIso.slice(0, 10);
+  const todayRevenue = state.rentals
+    .filter(
+      (rental) =>
+        rental.paymentStatus === "PAID" &&
+        (rental.paidAt ?? rental.startedAt ?? "").slice(0, 10) === today,
+    )
+    .reduce((sum, rental) => sum + rental.paidAmount, 0);
+  const expiringSoon = state.rentals.filter(
+    (rental) =>
+      ["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus) &&
+      getDaysLeft(rental.endsAt, nowIso) <= 7,
+  ).length;
+
+  return {
+    totalNumbers: state.numbers.length,
+    availableNumbers: statusCounts.AVAILABLE ?? 0,
+    lockedNumbers: statusCounts.LOCKED ?? 0,
+    rentedNumbers: statusCounts.RENTED ?? 0,
+    expiringSoon,
+    todayRevenue,
+    statusCounts,
+  };
+}
+
+function appendRecord(rental, action, reason, summary, createdAt) {
   rental.actionRecords.push({
     id: Date.now(),
     action,
     reason,
     operator: "admin_vast",
-    createdAt: "2026-07-30T08:25:40Z",
+    createdAt,
     summary,
   });
 }
@@ -113,50 +322,93 @@ export function applyRentalAction(state, rentalId, payload) {
   const rental = next.rentals.find((item) => item.id === rentalId);
   if (!rental) throw new Error("租赁业务不存在");
   const number = next.numbers.find((item) => item.id === rental.numberId);
+  const actionNow = payload.nowIso ?? state.now ?? "2026-07-30T08:25:40Z";
 
   if (payload.type === "CONFIRM_PAYMENT") {
     if (rental.rentalStatus !== "PENDING_PAYMENT") throw new Error("当前状态不可确认支付");
+    if (
+      rental.expiresAt &&
+      Date.parse(rental.expiresAt) <= Date.parse(actionNow)
+    ) {
+      throw new Error("订单已超时，不能确认支付");
+    }
     rental.paymentStatus = "PAID";
     rental.paidAmount = rental.payableAmount;
     rental.rentalStatus = "ACTIVE";
     rental.rentalNo = `GYR20260730${String(rental.id).padStart(8, "0")}`;
-    rental.startedAt = "2026-07-30T08:25:40Z";
+    rental.startedAt = actionNow;
+    rental.paidAt = actionNow;
     rental.endsAt = new Date(new Date(rental.startedAt).getTime() + rental.durationDays * 86_400_000).toISOString();
     number.status = "RENTED";
     number.currentUser = rental.userName;
     number.rentalId = rental.id;
     number.startedAt = rental.startedAt;
     number.endsAt = rental.endsAt;
-    appendRecord(rental, "人工确认支付", payload.reason, "订单已支付并开通租赁");
+    appendRecord(rental, "人工确认支付", payload.reason, "订单已支付并开通租赁", actionNow);
   } else if (payload.type === "CANCEL") {
+    if (rental.rentalStatus !== "PENDING_PAYMENT") {
+      throw new Error("当前状态不可取消订单");
+    }
     rental.rentalStatus = "CANCELLED";
-    number.status = "AVAILABLE";
-    number.currentUser = null;
-    number.rentalId = null;
-    appendRecord(rental, "取消订单", payload.reason, "待支付订单已取消");
+    if (number.rentalId === rental.id) clearNumberBinding(number);
+    appendRecord(rental, "取消订单", payload.reason, "待支付订单已取消", actionNow);
   } else if (payload.type === "RENEW") {
+    if (!["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus)) {
+      throw new Error("当前状态不可延长租期");
+    }
     const days = payload.durationDays ?? 30;
     rental.endsAt = new Date(new Date(rental.endsAt).getTime() + days * 86_400_000).toISOString();
     number.endsAt = rental.endsAt;
-    appendRecord(rental, "续租", payload.reason, `租期延长 ${days} 天`);
+    if (rental.packageMode === "LIMITED") {
+      const addedUsage = { 30: 2, 60: 4, 90: 6 }[days] ?? 0;
+      rental.totalUsageCount += addedUsage;
+      rental.rentalStatus =
+        rental.totalUsageCount > rental.usedUsageCount ? "ACTIVE" : "QUOTA_USED";
+    }
+    appendRecord(
+      rental,
+      "人工延长租期",
+      payload.reason,
+      `租期延长 ${days} 天，后台免费调整`,
+      actionNow,
+    );
   } else if (payload.type === "ADJUST_USAGE") {
+    if (rental.packageMode === "UNLIMITED") {
+      throw new Error("无限次套餐不能调整次数");
+    }
+    if (!["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus)) {
+      throw new Error("当前状态不可调整次数");
+    }
     const delta = Number(payload.usageDelta ?? 0);
     rental.totalUsageCount = Math.max(rental.usedUsageCount, (rental.totalUsageCount ?? 0) + delta);
     rental.rentalStatus = rental.totalUsageCount === rental.usedUsageCount ? "QUOTA_USED" : "ACTIVE";
-    appendRecord(rental, "调整次数", payload.reason, `使用次数调整 ${delta > 0 ? "+" : ""}${delta}`);
+    appendRecord(rental, "调整次数", payload.reason, `使用次数调整 ${delta > 0 ? "+" : ""}${delta}，后台免费调整`, actionNow);
   } else if (payload.type === "UPGRADE_UNLIMITED") {
+    if (rental.packageMode !== "LIMITED") {
+      throw new Error("当前套餐已经是无限次");
+    }
+    if (!["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus)) {
+      throw new Error("当前状态不可升级套餐");
+    }
     rental.packageMode = "UNLIMITED";
     rental.totalUsageCount = null;
     rental.rentalStatus = "ACTIVE";
-    appendRecord(rental, "升级无限次", payload.reason, "套餐已升级为无限次");
+    appendRecord(rental, "人工升级无限次", payload.reason, "套餐已免费调整为无限次，不产生支付订单", actionNow);
   } else if (payload.type === "TERMINATE" || payload.type === "FORCE_RELEASE") {
+    if (!["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus)) {
+      throw new Error("当前状态不可终止租赁");
+    }
     rental.rentalStatus = "TERMINATED";
-    number.status = "AVAILABLE";
-    number.currentUser = null;
-    number.rentalId = null;
-    number.startedAt = null;
-    number.endsAt = null;
-    appendRecord(rental, payload.type === "FORCE_RELEASE" ? "强制释放" : "提前终止", payload.reason, "租赁已结束，号码恢复可租");
+    if (number.rentalId === rental.id) clearNumberBinding(number);
+    appendRecord(
+      rental,
+      payload.type === "FORCE_RELEASE" ? "强制释放" : "提前终止",
+      payload.reason,
+      payload.type === "FORCE_RELEASE"
+        ? "租赁已结束，号码恢复可租"
+        : "租赁已结束，号码恢复可租；本操作不自动退款",
+      actionNow,
+    );
   }
   return next;
 }

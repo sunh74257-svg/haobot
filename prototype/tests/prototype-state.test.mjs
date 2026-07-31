@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as stateTools from "../app/prototype-state.mjs";
 import {
   applyRentalAction,
   createPrototypeState,
@@ -130,4 +131,193 @@ test("filtered selections persist when number filters change", () => {
   const secondSelection = toggleFilteredSelection(firstSelection, [3], true);
 
   assert.deepEqual(secondSelection, [1, 2, 3]);
+});
+
+test("remaining time helpers use the supplied UTC clock", () => {
+  assert.equal(
+    stateTools.getRemainingSeconds(
+      "2026-07-31T08:10:00Z",
+      "2026-07-31T08:09:20Z",
+    ),
+    40,
+  );
+  assert.equal(
+    stateTools.getDaysLeft(
+      "2026-08-01T08:00:00Z",
+      "2026-07-31T08:00:00Z",
+    ),
+    1,
+  );
+});
+
+test("timed synchronization expires pending orders and releases their lock", () => {
+  const next = stateTools.synchronizeTimedState(
+    createPrototypeState(),
+    "2026-07-30T08:40:00Z",
+  );
+
+  assert.equal(
+    next.rentals.find((item) => item.id === 102).rentalStatus,
+    "EXPIRED",
+  );
+  assert.equal(
+    next.numbers.find((item) => item.id === 2).status,
+    "AVAILABLE",
+  );
+});
+
+test("timed synchronization expires active rentals and releases their number", () => {
+  const next = stateTools.synchronizeTimedState(
+    createPrototypeState(),
+    "2026-07-31T08:01:00Z",
+  );
+
+  assert.equal(
+    next.rentals.find((item) => item.id === 104).rentalStatus,
+    "EXPIRED",
+  );
+  const number = next.numbers.find((item) => item.id === 9);
+  assert.equal(number.status, "AVAILABLE");
+  assert.equal(number.rentalId, null);
+});
+
+test("overview metrics derive status distribution and daily revenue from state", () => {
+  const metrics = stateTools.getOverviewMetrics(
+    createPrototypeState(),
+    "2026-07-30T08:25:40Z",
+  );
+
+  assert.equal(metrics.totalNumbers, 18);
+  assert.equal(metrics.availableNumbers, 11);
+  assert.equal(metrics.statusCounts.AVAILABLE, 11);
+  assert.equal(metrics.todayRevenue, 0);
+  assert.equal(metrics.expiringSoon, 1);
+});
+
+test("number category is derived from the complete phone number", () => {
+  assert.equal(stateTools.deriveNumberCategory("+888 0286 5317"), "NO_FOUR");
+  assert.equal(stateTools.deriveNumberCategory("+888 0576 3924"), "HAS_FOUR");
+});
+
+test("number validation rejects duplicates and invalid numeric values", () => {
+  const state = createPrototypeState();
+  const validation = stateTools.validateNumberDraft(
+    {
+      phoneNumber: "+888 0576 3924",
+      priority: 0,
+      prices: { 30: 65, 60: -1, 90: 195 },
+    },
+    state.numbers,
+    null,
+  );
+
+  assert.equal(validation.errors.phoneNumber, "号码已存在");
+  assert.equal(validation.errors.priority, "优先级必须为大于等于1的整数");
+  assert.equal(validation.errors.prices, "租期价格不能小于0");
+  assert.equal(validation.valid, false);
+});
+
+test("batch import creates only valid unique numbers", () => {
+  const state = createPrototypeState();
+  const result = stateTools.buildImportedNumbers(
+    [
+      "+888 0123 5678",
+      "invalid",
+      "+888 0576 3924",
+      "+888 0123 5678",
+    ].join("\n"),
+    state.numbers,
+    19,
+    "2026-07-31T08:00:00Z",
+  );
+
+  assert.equal(result.created.length, 1);
+  assert.equal(result.created[0].id, 19);
+  assert.equal(result.created[0].category, "NO_FOUR");
+  assert.deepEqual(result.invalid, ["invalid"]);
+  assert.deepEqual(result.duplicates, [
+    "+888 0576 3924",
+    "+888 0123 5678",
+  ]);
+});
+
+test("rental filtering combines keyword mode and payment method", () => {
+  const state = createPrototypeState();
+  const rows = stateTools.filterRentals(state.rentals, state.numbers, {
+    tab: "all",
+    keyword: "jacky",
+    packageMode: "UNLIMITED",
+    paymentMethod: "BALANCE",
+  });
+
+  assert.deepEqual(rows.map((item) => item.id), [105]);
+});
+
+test("pagination clamps the page and returns only the requested slice", () => {
+  assert.deepEqual(stateTools.paginateRows([1, 2, 3, 4], 3, 2), {
+    rows: [3, 4],
+    page: 2,
+    pageSize: 2,
+    total: 4,
+    totalPages: 2,
+  });
+});
+
+test("unlimited rentals reject usage-count adjustments", () => {
+  const state = createPrototypeState();
+
+  assert.throws(
+    () =>
+      applyRentalAction(state, 105, {
+        type: "ADJUST_USAGE",
+        usageDelta: 1,
+        reason: "人工补次数",
+      }),
+    /无限次套餐不能调整次数/,
+  );
+});
+
+test("limited rental renewal extends time and adds matching quota", () => {
+  const state = createPrototypeState();
+  const previous = state.rentals.find((item) => item.id === 101);
+
+  const next = applyRentalAction(state, 101, {
+    type: "RENEW",
+    durationDays: 30,
+    reason: "后台免费延长",
+  });
+  const renewed = next.rentals.find((item) => item.id === 101);
+
+  assert.equal(renewed.totalUsageCount, previous.totalUsageCount + 2);
+  assert.equal(
+    new Date(renewed.endsAt).getTime() - new Date(previous.endsAt).getTime(),
+    2_592_000_000,
+  );
+  assert.match(renewed.actionRecords.at(-1).summary, /后台免费调整/);
+});
+
+test("expired pending orders cannot be manually confirmed as paid", () => {
+  const state = createPrototypeState();
+
+  assert.throws(
+    () =>
+      applyRentalAction(state, 102, {
+        type: "CONFIRM_PAYMENT",
+        reason: "财务补录",
+        nowIso: "2026-07-30T08:40:00Z",
+      }),
+    /订单已超时/,
+  );
+});
+
+test("early termination records that no refund is automatic", () => {
+  const next = applyRentalAction(createPrototypeState(), 101, {
+    type: "TERMINATE",
+    reason: "用户申请提前终止",
+  });
+
+  assert.match(
+    next.rentals.find((item) => item.id === 101).actionRecords.at(-1).summary,
+    /不自动退款/,
+  );
 });
