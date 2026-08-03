@@ -279,3 +279,25 @@ test("frozen users cannot recharge or pay by balance", () => {
     /账户已冻结/,
   );
 });
+
+test("client recharge and admin debit share one account ledger", () => {
+  let state = createPrototypeState();
+  state = rechargeUserBalance(state, CLIENT_USER_ID, {
+    amount: 100,
+    method: "MOCK",
+    nowIso: state.now,
+  });
+  state = adjustUserBalance(state, CLIENT_USER_ID, {
+    direction: "DEBIT",
+    amount: 20,
+    reason: "后台纠正",
+    operator: "vast",
+    nowIso: state.now,
+  });
+
+  assert.equal(getUserById(state, CLIENT_USER_ID).balance, 80);
+  assert.deepEqual(
+    state.accountTransactions.slice(-2).map((item) => item.type),
+    ["RECHARGE", "ADMIN_DEBIT"],
+  );
+});
