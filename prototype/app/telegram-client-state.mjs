@@ -1,19 +1,26 @@
 import { paginateRows, sortNumbersByPriority } from "./prototype-state.mjs";
+import {
+  CLIENT_USER_ID,
+  chargeUserBalance,
+  rechargeUserBalance,
+} from "./user-account-state.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
-export const TELEGRAM_STATE_VERSION = 1;
+export const TELEGRAM_STATE_VERSION = 2;
 
 export function createTelegramClientState() {
   return {
     scene: "HOME",
-    balance: 0,
+    userId: CLIENT_USER_ID,
     selectedCategory: null,
     numberPage: 1,
+    recordPage: 1,
     selectedNumberId: null,
     selectedPackageId: null,
     activeOrderId: null,
     activeRentalId: null,
     appliedCoupon: null,
+    rechargeReturnScene: "PERSONAL_CENTER",
     messages: [],
     usageRecords: [],
   };
@@ -36,9 +43,13 @@ export function loadPersistedPrototype(
     const parsed = JSON.parse(storageValue ?? "");
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||
-      !parsed.business?.numbers ||
-      !parsed.business?.packages ||
-      !parsed.business?.rentals ||
+      !Array.isArray(parsed.business?.numbers) ||
+      !Array.isArray(parsed.business?.packages) ||
+      !Array.isArray(parsed.business?.rentals) ||
+      !Array.isArray(parsed.business?.users) ||
+      !Array.isArray(parsed.business?.rechargeRecords) ||
+      !Array.isArray(parsed.business?.accountTransactions) ||
+      !Array.isArray(parsed.business?.assetPurchaseRecords) ||
       !parsed.client
     ) {
       throw new Error("incompatible state");
@@ -225,14 +236,12 @@ export function applyClientCoupon(businessState, orderId, code) {
   return business;
 }
 
-export function rechargeClientBalance(clientState, amount) {
-  const numericAmount = Number(amount);
-  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-    throw new Error("充值金额必须大于0");
-  }
-  const client = structuredClone(clientState);
-  client.balance = Number(client.balance) + numericAmount;
-  return client;
+export function rechargeClientBalance(businessState, amount, nowIso) {
+  return rechargeUserBalance(businessState, CLIENT_USER_ID, {
+    amount,
+    method: "MOCK",
+    nowIso,
+  });
 }
 
 function createServiceOrder(
@@ -418,9 +427,9 @@ export function completeClientPayment(
   method,
   nowIso,
 ) {
-  const business = structuredClone(businessState);
+  let business = structuredClone(businessState);
   const client = structuredClone(clientState);
-  const order = business.rentals.find((item) => item.id === orderId);
+  let order = business.rentals.find((item) => item.id === orderId);
   if (!order || order.rentalStatus !== "PENDING_PAYMENT") {
     throw new Error("当前订单不可支付");
   }
@@ -428,10 +437,12 @@ export function completeClientPayment(
     throw new Error("订单已超时");
   }
   if (method === "BALANCE") {
-    if (client.balance < order.payableAmount) {
-      throw new Error("余额不足");
-    }
-    client.balance -= order.payableAmount;
+    business = chargeUserBalance(business, client.userId, {
+      amount: order.payableAmount,
+      referenceNo: order.orderNo,
+      nowIso,
+    });
+    order = business.rentals.find((item) => item.id === orderId);
   }
 
   const number = business.numbers.find((item) => item.id === order.numberId);
@@ -491,7 +502,7 @@ export function completeClientPayment(
     client.scene = "RENTAL_DETAIL";
     client.activeRentalId = target.id;
     client.activeOrderId = order.id;
-    return { business, client, order, rental: target };
+    return { business, client, order };
   }
 
   if (!number || number.rentalId !== order.id) {

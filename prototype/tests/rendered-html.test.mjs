@@ -139,6 +139,8 @@ test("telegram client provides android chat chrome and custom keyboard", async (
   assert.match(clientSource, /📋 我的订单/);
   assert.match(clientSource, /🏠 返回首页/);
   assert.match(clientSource, /返回后台/);
+  assert.match(clientSource, /getUserById\(businessState, clientState\.userId\)/);
+  assert.doesNotMatch(clientSource, /clientState\.balance/);
   assert.match(css, /@media \(max-width: 520px\)/);
   assert.match(css, /100dvh/);
 });

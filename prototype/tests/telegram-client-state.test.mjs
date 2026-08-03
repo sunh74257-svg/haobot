@@ -3,6 +3,10 @@ import test from "node:test";
 
 import { createPrototypeState } from "../app/prototype-state.mjs";
 import {
+  CLIENT_USER_ID,
+  getUserById,
+} from "../app/user-account-state.mjs";
+import {
   applyClientCoupon,
   cancelClientOrder,
   completeClientPayment,
@@ -18,18 +22,21 @@ import {
   serializePrototype,
 } from "../app/telegram-client-state.mjs";
 
-test("client state starts at home with zero balance", () => {
+test("client state starts at home without a duplicate balance", () => {
   const client = createTelegramClientState();
 
   assert.equal(client.scene, "HOME");
-  assert.equal(client.balance, 0);
+  assert.equal("balance" in client, false);
+  assert.equal(client.userId, CLIENT_USER_ID);
   assert.equal(client.numberPage, 1);
+  assert.equal(client.recordPage, 1);
+  assert.equal(client.rechargeReturnScene, "PERSONAL_CENTER");
   assert.deepEqual(client.usageRecords, []);
 });
 
 test("persisted prototype state round-trips with a version", () => {
   const business = createPrototypeState();
-  const client = { ...createTelegramClientState(), balance: 100 };
+  const client = createTelegramClientState();
 
   const restored = loadPersistedPrototype(
     serializePrototype(business, client),
@@ -37,7 +44,8 @@ test("persisted prototype state round-trips with a version", () => {
     createTelegramClientState(),
   );
 
-  assert.equal(restored.client.balance, 100);
+  assert.equal(restored.client.userId, CLIENT_USER_ID);
+  assert.equal(restored.business.users.length, business.users.length);
   assert.equal(restored.business.numbers.length, business.numbers.length);
 });
 
@@ -46,7 +54,7 @@ test("malformed persisted state safely falls back to fresh data", () => {
   const fallbackClient = createTelegramClientState();
 
   const restored = loadPersistedPrototype(
-    '{"version":99}',
+    '{"version":1}',
     fallbackBusiness,
     fallbackClient,
   );
@@ -180,21 +188,26 @@ test("invalid coupon leaves the order unchanged", () => {
   assert.equal(pending.order.payableAmount, 65);
 });
 
-test("recharge adds a positive amount to the client balance", () => {
-  const client = rechargeClientBalance(createTelegramClientState(), 100);
+test("recharge adds shared balance plus recharge and ledger records", () => {
+  const business = createPrototypeState();
+  const next = rechargeClientBalance(business, 100, business.now);
 
-  assert.equal(client.balance, 100);
+  assert.equal(getUserById(next, CLIENT_USER_ID).balance, 100);
+  assert.equal(next.rechargeRecords.at(-1).amount, 100);
+  assert.equal(next.accountTransactions.at(-1).type, "RECHARGE");
+  assert.equal(getUserById(business, CLIENT_USER_ID).balance, 0);
   assert.throws(
-    () => rechargeClientBalance(client, 0),
-    /充值金额/,
+    () => rechargeClientBalance(next, 0, business.now),
+    /金额必须大于0/,
   );
 });
 
-test("balance payment deducts balance and activates the rental", () => {
+test("balance payment deducts shared balance, records it, and activates the rental", () => {
   const nowIso = "2026-07-30T08:25:40Z";
+  const funded = rechargeClientBalance(createPrototypeState(), 100, nowIso);
   const pending = createPendingOrder(
-    createPrototypeState(),
-    { ...createTelegramClientState(), balance: 100 },
+    funded,
+    createTelegramClientState(),
     16,
     1,
     nowIso,
@@ -212,7 +225,13 @@ test("balance payment deducts balance and activates the rental", () => {
   );
   const number = result.business.numbers.find((item) => item.id === 16);
 
-  assert.equal(result.client.balance, 35);
+  assert.equal(getUserById(result.business, CLIENT_USER_ID).balance, 35);
+  assert.equal(result.business.accountTransactions.at(-1).type, "BALANCE_PAYMENT");
+  assert.equal(result.business.accountTransactions.at(-1).amount, -65);
+  assert.equal(
+    result.business.accountTransactions.at(-1).referenceNo,
+    result.order.orderNo,
+  );
   assert.equal(rental.paymentStatus, "PAID");
   assert.equal(rental.rentalStatus, "ACTIVE");
   assert.equal(number.status, "RENTED");
@@ -246,9 +265,10 @@ test("balance payment rejects an insufficient balance", () => {
 
 test("successful code receipt consumes one limited quota and records usage", () => {
   const nowIso = "2026-07-30T08:25:40Z";
+  const funded = rechargeClientBalance(createPrototypeState(), 100, nowIso);
   const pending = createPendingOrder(
-    createPrototypeState(),
-    { ...createTelegramClientState(), balance: 100 },
+    funded,
+    createTelegramClientState(),
     16,
     1,
     nowIso,
@@ -301,13 +321,17 @@ test("zero remaining quota blocks code receipt without releasing the number", ()
 });
 
 test("paid renewal extends from the original end date and adds limited quota", () => {
-  const business = createPrototypeState();
+  const business = rechargeClientBalance(
+    createPrototypeState(),
+    500,
+    "2026-07-30T08:25:40Z",
+  );
   const target = business.rentals.find((item) => item.id === 101);
   const originalEndsAt = target.endsAt;
   const originalQuota = target.totalUsageCount;
   const renewal = createRenewalOrder(
     business,
-    { ...createTelegramClientState(), balance: 500 },
+    createTelegramClientState(),
     target.id,
     30,
     "2026-07-30T08:25:40Z",
@@ -330,11 +354,15 @@ test("paid renewal extends from the original end date and adds limited quota", (
 });
 
 test("paid upgrade changes a limited rental to unlimited", () => {
-  const business = createPrototypeState();
+  const business = rechargeClientBalance(
+    createPrototypeState(),
+    500,
+    "2026-07-30T08:25:40Z",
+  );
   const target = business.rentals.find((item) => item.id === 101);
   const upgrade = createUpgradeOrder(
     business,
-    { ...createTelegramClientState(), balance: 500 },
+    createTelegramClientState(),
     target.id,
     "2026-07-30T08:25:40Z",
   );

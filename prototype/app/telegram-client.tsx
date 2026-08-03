@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getRemainingSeconds } from "./prototype-state.mjs";
+import { getUserById } from "./user-account-state.mjs";
 import {
   applyClientCoupon,
   cancelClientOrder,
@@ -1048,6 +1049,8 @@ export default function TelegramClientPrototype({
   const activeRental = businessState.rentals.find(
     (item: any) => item.id === clientState.activeRentalId,
   );
+  const currentUser = getUserById(businessState, clientState.userId);
+  const balance = currentUser?.balance ?? 0;
   const ownedRentals = businessState.rentals.filter(
     (item: any) =>
       item.userName === "telegram_demo" &&
@@ -1157,12 +1160,12 @@ export default function TelegramClientPrototype({
 
   const recharge = (amount: number) => {
     try {
-      const next = rechargeClientBalance(clientState, amount);
-      setClientState({
-        ...next,
+      setBusinessState(rechargeClientBalance(businessState, amount, nowIso));
+      setClientState((current: any) => ({
+        ...current,
         scene: "RECHARGE",
         lastUserMessage: `模拟充值 ${amount}U`,
-      });
+      }));
       setCustomRecharge("");
       setToast(`模拟充值成功，余额增加 ${money(amount)}`);
     } catch (error: any) {
@@ -1393,7 +1396,7 @@ export default function TelegramClientPrototype({
           )}
           {clientState.scene === "HOME" && (
             <HomeScene
-              balance={clientState.balance}
+              balance={balance}
               nowIso={nowIso}
               refreshing={loading === "REFRESH"}
               onNavigate={navigate}
@@ -1458,7 +1461,7 @@ export default function TelegramClientPrototype({
               number={businessState.numbers.find(
                 (item: any) => item.id === activeOrder.numberId,
               )}
-              balance={clientState.balance}
+              balance={balance}
               nowIso={nowIso}
               onCancel={cancelOrder}
               onRefresh={refreshOrder}
@@ -1484,7 +1487,7 @@ export default function TelegramClientPrototype({
           )}
           {clientState.scene === "RECHARGE" && (
             <RechargeScene
-              balance={clientState.balance}
+              balance={balance}
               customAmount={customRecharge}
               setCustomAmount={setCustomRecharge}
               nowIso={nowIso}
@@ -1498,7 +1501,7 @@ export default function TelegramClientPrototype({
             activeOrder && (
               <BalancePaymentScene
                 order={activeOrder}
-                balance={clientState.balance}
+                balance={balance}
                 nowIso={nowIso}
                 loading={loading === "BALANCE"}
                 onPay={() => completePayment("BALANCE", 1200)}
