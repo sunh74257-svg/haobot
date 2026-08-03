@@ -173,6 +173,27 @@ export function PersonalCenterScene({ detail, nowIso, onNavigate }: SceneProps) 
   );
 }
 
+export function MissingPersonalCenterUserScene({
+  nowIso,
+  onNavigate,
+}: {
+  nowIso: string;
+  onNavigate: Navigate;
+}) {
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[{ label: "🏠 返回首页", scene: "HOME" }]}
+    >
+      <h3>⚠️ 无法加载个人中心</h3>
+      <div className="tg-empty-records">
+        未找到当前演示用户资料，请返回首页后重试。
+      </div>
+    </BotMessage>
+  );
+}
+
 export function AssetHistoryScene({
   assetType,
   detail,
@@ -281,7 +302,9 @@ export function PersonalCenterScenes({
   onPage: (page: number) => void;
   onNavigate: Navigate;
 }) {
-  if (!detail) return null;
+  if (!detail) {
+    return <MissingPersonalCenterUserScene nowIso={nowIso} onNavigate={onNavigate} />;
+  }
   if (scene === "PERSONAL_CENTER") {
     return <PersonalCenterScene detail={detail} nowIso={nowIso} onNavigate={onNavigate} />;
   }

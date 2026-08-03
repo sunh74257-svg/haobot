@@ -1,7 +1,5 @@
 "use client";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import {
   CircleDollarSign,
   FileText,
@@ -11,9 +9,18 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import {
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { Pagination } from "./admin-ui";
-import { formatDateTime, paginateRows } from "./prototype-state.mjs";
+import {
+  createPrototypeState,
+  formatDateTime,
+  paginateRows,
+} from "./prototype-state.mjs";
 import {
   adjustUserBalance,
   filterUsers,
@@ -34,6 +41,62 @@ type AdjustmentForm = {
   amount: string;
   reason: string;
 };
+
+type BalanceAdjustmentInput = AdjustmentForm & {
+  operator: string;
+  nowIso: string;
+};
+
+type BusinessState = ReturnType<typeof createPrototypeState>;
+type User = BusinessState["users"][number];
+type UserListItem = User & {
+  activeRentalCount: number;
+  totalRecharge: number;
+};
+type AssetPurchase = BusinessState["assetPurchaseRecords"][number];
+type Rental = BusinessState["rentals"][number];
+type RechargeRecord = {
+  id: string | number;
+  rechargeNo: string;
+  amount: number;
+  method: string;
+  status: string;
+  createdAt: string;
+};
+type AccountTransaction = {
+  id: string | number;
+  type: string;
+  amount: number;
+  beforeBalance: number;
+  afterBalance: number;
+  reason: string;
+  operator: string;
+  createdAt: string;
+};
+type UserDetail = {
+  user: User;
+  activeRentalCount: number;
+  totalRecharge: number;
+  assetPurchases: AssetPurchase[];
+  rechargeRecords: RechargeRecord[];
+  accountTransactions: AccountTransaction[];
+  rentals: Rental[];
+};
+
+type UserAdminPageProps = {
+  state: BusinessState;
+  setState: Dispatch<SetStateAction<BusinessState>>;
+  setToast: (message: string) => void;
+  nowIso: string;
+};
+
+export function createBalanceAdjustmentUpdater(
+  userId: string,
+  input: BalanceAdjustmentInput,
+) {
+  return (current: BusinessState) =>
+    adjustUserBalance(current, userId, input) as BusinessState;
+}
 
 const detailTabs: { key: DetailTab; label: string }[] = [
   { key: "basic", label: "基本资料" },
@@ -83,7 +146,7 @@ export default function UserAdminPage({
   setState,
   setToast,
   nowIso,
-}: any) {
+}: UserAdminPageProps) {
   const [draftKeyword, setDraftKeyword] = useState("");
   const [draftStatus, setDraftStatus] = useState("");
   const [filters, setFilters] = useState({ keyword: "", status: "" });
@@ -102,15 +165,18 @@ export default function UserAdminPage({
 
   const metrics = getUserCenterMetrics(state, nowIso);
   const filteredRows = filterUsers(state, filters);
-  const pageData = paginateRows(filteredRows, page, pageSize);
-  const selectedDetail = selectedUserId
+  const pageData = paginateRows(filteredRows, page, pageSize) as {
+    rows: UserListItem[];
+    page: number;
+  };
+  const selectedDetail = (selectedUserId
     ? getUserDetail(state, selectedUserId)
-    : null;
+    : null) as UserDetail | null;
   const adjustingUser = adjustingUserId
-    ? state.users.find((user: any) => user.userId === adjustingUserId)
+    ? state.users.find((user) => user.userId === adjustingUserId)
     : null;
   const freezingUser = freezeUserId
-    ? state.users.find((user: any) => user.userId === freezeUserId)
+    ? state.users.find((user) => user.userId === freezeUserId)
     : null;
 
   const metricCards = [
@@ -169,27 +235,34 @@ export default function UserAdminPage({
 
   const submitAdjustment = () => {
     if (!adjustingUserId) return;
+    const input = {
+      direction: adjustment.direction,
+      amount: adjustment.amount,
+      reason: adjustment.reason,
+      operator: "vast",
+      nowIso,
+    };
+    const updateBalance = createBalanceAdjustmentUpdater(
+      adjustingUserId,
+      input,
+    );
     try {
-      const next = adjustUserBalance(state, adjustingUserId, {
-        direction: adjustment.direction,
-        amount: adjustment.amount,
-        reason: adjustment.reason,
-        operator: "vast",
-        nowIso,
-      });
-      setState(next);
+      updateBalance(state);
+      setState(updateBalance);
       setAdjustingUserId(null);
       setAdjustmentError("");
       setToast("用户余额已调整");
-    } catch (error: any) {
-      setAdjustmentError(error.message);
+    } catch (error: unknown) {
+      setAdjustmentError(
+        error instanceof Error ? error.message : "余额调整失败",
+      );
     }
   };
 
-  const toggleFrozen = (user: any) => {
+  const toggleFrozen = (user: User) => {
     if (user.status === "FROZEN") {
-      setState((current: any) =>
-        setUserFrozen(current, user.userId, false, nowIso),
+      setState((current) =>
+        setUserFrozen(current, user.userId, false, nowIso) as BusinessState,
       );
       setToast("账户已解冻");
       return;
@@ -199,8 +272,8 @@ export default function UserAdminPage({
 
   const confirmFreeze = () => {
     if (!freezeUserId) return;
-    setState((current: any) =>
-      setUserFrozen(current, freezeUserId, true, nowIso),
+    setState((current) =>
+      setUserFrozen(current, freezeUserId, true, nowIso) as BusinessState,
     );
     setFreezeUserId(null);
     setToast("账户已冻结");
@@ -283,7 +356,7 @@ export default function UserAdminPage({
               </tr>
             </thead>
             <tbody>
-              {pageData.rows.map((user: any) => (
+              {pageData.rows.map((user) => (
                 <tr key={user.userId}>
                   <td>
                     <span className="user-cell">
@@ -378,7 +451,17 @@ export default function UserAdminPage({
   );
 }
 
-function UserDetailDrawer({ detail, tab, onTab, onClose }: any) {
+function UserDetailDrawer({
+  detail,
+  tab,
+  onTab,
+  onClose,
+}: {
+  detail: UserDetail;
+  tab: DetailTab;
+  onTab: (tab: DetailTab) => void;
+  onClose: () => void;
+}) {
   return (
     <div className="overlay">
       <aside className="drawer user-detail-drawer">
@@ -435,8 +518,8 @@ function UserDetailDrawer({ detail, tab, onTab, onClose }: any) {
   );
 }
 
-function BasicDetail({ detail }: any) {
-  const items = [
+function BasicDetail({ detail }: { detail: UserDetail }) {
+  const items: Array<[string, string]> = [
     ["用户名", detail.user.userName],
     ["UID", detail.user.userId],
     ["账户状态", accountStatusLabel[detail.user.status] ?? detail.user.status],
@@ -456,11 +539,11 @@ function BasicDetail({ detail }: any) {
   );
 }
 
-function AssetRecords({ records }: any) {
+function AssetRecords({ records }: { records: AssetPurchase[] }) {
   if (!records.length) return <UserRecordsEmpty />;
   return (
     <div className="user-detail-records">
-      {records.map((record: any) => (
+      {records.map((record) => (
         <article key={record.id}>
           <div>
             <strong>{record.assetValue}</strong>
@@ -477,11 +560,11 @@ function AssetRecords({ records }: any) {
   );
 }
 
-function RechargeRecords({ records }: any) {
+function RechargeRecords({ records }: { records: RechargeRecord[] }) {
   if (!records.length) return <UserRecordsEmpty />;
   return (
     <div className="user-detail-records">
-      {records.map((record: any) => (
+      {records.map((record) => (
         <article key={record.id}>
           <div>
             <strong>{record.rechargeNo}</strong>
@@ -498,11 +581,11 @@ function RechargeRecords({ records }: any) {
   );
 }
 
-function TransactionRecords({ records }: any) {
+function TransactionRecords({ records }: { records: AccountTransaction[] }) {
   if (!records.length) return <UserRecordsEmpty />;
   return (
     <div className="user-detail-records">
-      {records.map((record: any) => (
+      {records.map((record) => (
         <article key={record.id}>
           <div>
             <strong>{transactionTypeLabel[record.type] ?? record.type}</strong>
@@ -523,11 +606,11 @@ function TransactionRecords({ records }: any) {
   );
 }
 
-function RentalRecords({ records }: any) {
+function RentalRecords({ records }: { records: Rental[] }) {
   if (!records.length) return <UserRecordsEmpty />;
   return (
     <div className="user-detail-records">
-      {records.map((record: any) => (
+      {records.map((record) => (
         <article key={record.id}>
           <div>
             <strong>{record.rentalNo || record.orderNo}</strong>
@@ -564,7 +647,15 @@ function AdjustmentDialog({
   error,
   onClose,
   onConfirm,
-}: any) {
+}: {
+  user: User;
+  form: AdjustmentForm;
+  setForm: Dispatch<SetStateAction<AdjustmentForm>>;
+  previewBalance: number;
+  error: string;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
   return (
     <UserModal
       title="调整余额"
@@ -640,7 +731,15 @@ function AdjustmentDialog({
   );
 }
 
-function FreezeDialog({ user, onClose, onConfirm }: any) {
+function FreezeDialog({
+  user,
+  onClose,
+  onConfirm,
+}: {
+  user: User;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
   return (
     <UserModal title="确认冻结账户" subtitle={`${user.userName} · ${user.userId}`} onClose={onClose}>
       <div className="freeze-confirmation">
@@ -659,7 +758,17 @@ function FreezeDialog({ user, onClose, onConfirm }: any) {
   );
 }
 
-function UserModal({ title, subtitle, onClose, children }: any) {
+function UserModal({
+  title,
+  subtitle,
+  onClose,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   return (
     <div className="overlay modal-overlay">
       <section className="modal user-modal">

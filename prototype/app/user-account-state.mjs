@@ -149,11 +149,10 @@ function requirePositiveAmount(amount) {
 }
 
 function requireNonNegativeAmount(amount) {
-  const numericAmount = Number(amount);
-  if (!Number.isFinite(numericAmount) || numericAmount < 0) {
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
     throw new Error("金额不能小于0");
   }
-  return numericAmount;
+  return amount;
 }
 
 function requireActiveUser(user) {

@@ -17,6 +17,7 @@ import {
   getApplicablePackages,
   getClientNumbers,
   loadPersistedPrototype,
+  navigateClientScene,
   rechargeClientBalance,
   receiveMockCode,
   serializePrototype,
@@ -32,6 +33,36 @@ test("client state starts at home without a duplicate balance", () => {
   assert.equal(client.recordPage, 1);
   assert.equal(client.rechargeReturnScene, "PERSONAL_CENTER");
   assert.deepEqual(client.usageRecords, []);
+});
+
+test("personal-center navigation resets record pages and preserves recharge return context", () => {
+  const personalCenter = {
+    ...createTelegramClientState(),
+    scene: "PERSONAL_CENTER",
+    recordPage: 4,
+  };
+  const history = navigateClientScene(
+    personalCenter,
+    "ANONYMOUS_HISTORY",
+    "匿名号码历史",
+  );
+  const rechargeFromProfile = navigateClientScene(
+    personalCenter,
+    "RECHARGE",
+    "余额充值",
+  );
+  const rechargeFromOrder = navigateClientScene(
+    { ...createTelegramClientState(), scene: "ORDER_PENDING" },
+    "RECHARGE",
+    "余额充值",
+  );
+
+  assert.equal(personalCenter.recordPage, 4);
+  assert.equal(history.scene, "ANONYMOUS_HISTORY");
+  assert.equal(history.recordPage, 1);
+  assert.equal(history.lastUserMessage, "匿名号码历史");
+  assert.equal(rechargeFromProfile.rechargeReturnScene, "PERSONAL_CENTER");
+  assert.equal(rechargeFromOrder.rechargeReturnScene, "ORDER_PENDING");
 });
 
 test("persisted prototype state round-trips with a version", () => {
@@ -62,6 +93,90 @@ test("malformed persisted state safely falls back to fresh data", () => {
   assert.deepEqual(restored.business, fallbackBusiness);
   assert.deepEqual(restored.client, fallbackClient);
   assert.notEqual(restored.business, fallbackBusiness);
+});
+
+test("version 2 persistence rejects empty collections with an empty client", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const emptyVersionTwo = JSON.stringify({
+    version: 2,
+    business: {
+      numbers: [],
+      packages: [],
+      rentals: [],
+      users: [],
+      rechargeRecords: [],
+      accountTransactions: [],
+      assetPurchaseRecords: [],
+    },
+    client: {},
+  });
+
+  const restored = loadPersistedPrototype(
+    emptyVersionTwo,
+    fallbackBusiness,
+    fallbackClient,
+  );
+
+  assert.deepEqual(restored.business, fallbackBusiness);
+  assert.deepEqual(restored.client, fallbackClient);
+});
+
+test("version 2 persistence requires the matching demo user and client identity", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const persisted = JSON.parse(serializePrototype(
+    createPrototypeState(),
+    createTelegramClientState(),
+  ));
+  persisted.business.users = persisted.business.users.filter(
+    (user) => user.userId !== CLIENT_USER_ID,
+  );
+  persisted.client.userId = "TG-NOT-THE-DEMO";
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(persisted),
+    fallbackBusiness,
+    fallbackClient,
+  );
+
+  assert.deepEqual(restored.business, fallbackBusiness);
+  assert.deepEqual(restored.client, fallbackClient);
+});
+
+test("version 2 persistence rejects malformed collection rows", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const collections = [
+    "numbers",
+    "packages",
+    "rentals",
+    "users",
+    "rechargeRecords",
+    "accountTransactions",
+    "assetPurchaseRecords",
+  ];
+
+  for (const collection of collections) {
+    const persisted = JSON.parse(serializePrototype(
+      createPrototypeState(),
+      createTelegramClientState(),
+    ));
+    persisted.business[collection] = [{}];
+
+    const restored = loadPersistedPrototype(
+      JSON.stringify(persisted),
+      fallbackBusiness,
+      fallbackClient,
+    );
+
+    assert.deepEqual(
+      restored.business,
+      fallbackBusiness,
+      `${collection} should fall back`,
+    );
+    assert.deepEqual(restored.client, fallbackClient);
+  }
 });
 
 test("client number list is priority sorted and paged by five", () => {

@@ -15,7 +15,7 @@ import {
   Wifi,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { getRemainingSeconds } from "./prototype-state.mjs";
 import { BotMessage, type InlineAction } from "./telegram-chat-ui";
 import { PersonalCenterScenes } from "./telegram-personal-center";
@@ -26,18 +26,25 @@ import {
   completeClientPayment,
   createPendingOrder,
   createRenewalOrder,
+  createTelegramClientState,
   createUpgradeOrder,
   getApplicablePackages,
   getClientNumbers,
+  navigateClientScene,
   rechargeClientBalance,
   receiveMockCode,
 } from "./telegram-client-state.mjs";
 
+type TelegramClientState = ReturnType<typeof createTelegramClientState> & {
+  lastUserMessage?: string;
+  lastVerificationCode?: string;
+};
+
 type ClientProps = {
   businessState: any;
   setBusinessState: (value: any) => void;
-  clientState: any;
-  setClientState: (value: any) => void;
+  clientState: TelegramClientState;
+  setClientState: Dispatch<SetStateAction<TelegramClientState>>;
   nowIso: string;
   onReturnAdmin: () => void;
 };
@@ -996,31 +1003,7 @@ export default function TelegramClientPrototype({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const navigate = (scene: string, label: string) => {
-    setClientState((current: any) => {
-      const next = {
-        ...current,
-        scene,
-        lastUserMessage: label,
-      };
-      if (scene === "RECHARGE") {
-        next.rechargeReturnScene = [
-          "ORDER_PENDING",
-          "BALANCE_PAYMENT",
-          "BALANCE_INSUFFICIENT",
-        ].includes(current.scene)
-          ? "ORDER_PENDING"
-          : "PERSONAL_CENTER";
-      }
-      if ([
-        "ANONYMOUS_HISTORY",
-        "USERNAME_HISTORY",
-        "RECHARGE_RECORDS",
-        "ACCOUNT_TRANSACTIONS",
-      ].includes(scene)) {
-        next.recordPage = 1;
-      }
-      return next;
-    });
+    setClientState((current) => navigateClientScene(current, scene, label));
   };
   const selectedNumber = businessState.numbers.find(
     (item: any) => item.id === clientState.selectedNumberId,
@@ -1384,7 +1367,6 @@ export default function TelegramClientPrototype({
             <HomeScene
               balance={balance}
               nowIso={nowIso}
-              refreshing={loading === "REFRESH"}
               onNavigate={navigate}
             />
           )}
@@ -1401,7 +1383,7 @@ export default function TelegramClientPrototype({
               nowIso={nowIso}
               page={clientState.recordPage}
               onPage={(recordPage: number) =>
-                setClientState((current: any) => ({ ...current, recordPage }))
+                setClientState((current) => ({ ...current, recordPage }))
               }
               onNavigate={navigate}
             />

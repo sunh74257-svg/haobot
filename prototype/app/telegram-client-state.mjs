@@ -26,12 +26,182 @@ export function createTelegramClientState() {
   };
 }
 
+export function navigateClientScene(clientState, scene, label) {
+  const next = {
+    ...clientState,
+    scene,
+    lastUserMessage: label,
+  };
+  if (scene === "RECHARGE") {
+    next.rechargeReturnScene = [
+      "ORDER_PENDING",
+      "BALANCE_PAYMENT",
+      "BALANCE_INSUFFICIENT",
+    ].includes(clientState.scene)
+      ? "ORDER_PENDING"
+      : "PERSONAL_CENTER";
+  }
+  if ([
+    "ANONYMOUS_HISTORY",
+    "USERNAME_HISTORY",
+    "RECHARGE_RECORDS",
+    "ACCOUNT_TRANSACTIONS",
+  ].includes(scene)) {
+    next.recordPage = 1;
+  }
+  return next;
+}
+
 export function serializePrototype(businessState, clientState) {
   return JSON.stringify({
     version: TELEGRAM_STATE_VERSION,
     business: businessState,
     client: clientState,
   });
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isId(value) {
+  return (typeof value === "number" && Number.isFinite(value)) ||
+    isNonEmptyString(value);
+}
+
+function isNullableId(value) {
+  return value === null || isId(value);
+}
+
+function everyRow(collection, validator) {
+  return Array.isArray(collection) && collection.every(validator);
+}
+
+function isNumberRow(row) {
+  return isRecord(row) &&
+    isId(row.id) &&
+    isNonEmptyString(row.phoneNumber) &&
+    isNonEmptyString(row.status) &&
+    isRecord(row.prices) &&
+    [30, 60, 90].every((days) => isFiniteNumber(row.prices[days]));
+}
+
+function isPackageRow(row) {
+  return isRecord(row) &&
+    isId(row.id) &&
+    isNonEmptyString(row.name) &&
+    isFiniteNumber(row.basePrice) &&
+    typeof row.enabled === "boolean" &&
+    Array.isArray(row.numberIds);
+}
+
+function isRentalRow(row) {
+  return isRecord(row) &&
+    isId(row.id) &&
+    isNonEmptyString(row.orderNo) &&
+    isNonEmptyString(row.userId) &&
+    isNonEmptyString(row.userName) &&
+    isNonEmptyString(row.rentalStatus) &&
+    isId(row.numberId) &&
+    isFiniteNumber(row.payableAmount) &&
+    Array.isArray(row.usageRecords) &&
+    Array.isArray(row.actionRecords);
+}
+
+function isUserRow(row) {
+  return isRecord(row) &&
+    isNonEmptyString(row.userId) &&
+    isNonEmptyString(row.userName) &&
+    isFiniteNumber(row.balance) &&
+    row.balance >= 0 &&
+    ["ACTIVE", "FROZEN"].includes(row.status) &&
+    isNonEmptyString(row.registeredAt) &&
+    isNonEmptyString(row.lastActiveAt);
+}
+
+function isRechargeRow(row) {
+  return isRecord(row) &&
+    isId(row.id) &&
+    isNonEmptyString(row.userId) &&
+    isNonEmptyString(row.rechargeNo) &&
+    isFiniteNumber(row.amount) &&
+    row.amount > 0 &&
+    isNonEmptyString(row.method) &&
+    isNonEmptyString(row.status) &&
+    isNonEmptyString(row.createdAt);
+}
+
+function isTransactionRow(row) {
+  return isRecord(row) &&
+    isId(row.id) &&
+    isNonEmptyString(row.userId) &&
+    isNonEmptyString(row.type) &&
+    isFiniteNumber(row.amount) &&
+    isFiniteNumber(row.beforeBalance) &&
+    row.beforeBalance >= 0 &&
+    isFiniteNumber(row.afterBalance) &&
+    row.afterBalance >= 0 &&
+    isNonEmptyString(row.reason) &&
+    isNonEmptyString(row.createdAt);
+}
+
+function isAssetPurchaseRow(row) {
+  return isRecord(row) &&
+    isId(row.id) &&
+    isNonEmptyString(row.userId) &&
+    isNonEmptyString(row.assetType) &&
+    isNonEmptyString(row.assetValue) &&
+    isNonEmptyString(row.orderNo) &&
+    isFiniteNumber(row.amount) &&
+    row.amount >= 0 &&
+    isNonEmptyString(row.status) &&
+    isNonEmptyString(row.createdAt);
+}
+
+function isValidBusinessState(business) {
+  if (!isRecord(business) || !isNonEmptyString(business.now)) return false;
+  if (!everyRow(business.numbers, isNumberRow)) return false;
+  if (!everyRow(business.packages, isPackageRow)) return false;
+  if (!everyRow(business.rentals, isRentalRow)) return false;
+  if (!everyRow(business.users, isUserRow)) return false;
+  if (!everyRow(business.rechargeRecords, isRechargeRow)) return false;
+  if (!everyRow(business.accountTransactions, isTransactionRow)) return false;
+  if (!everyRow(business.assetPurchaseRecords, isAssetPurchaseRow)) return false;
+
+  const userIds = new Set(business.users.map((user) => user.userId));
+  const demoUser = business.users.find((user) => user.userId === CLIENT_USER_ID);
+  if (!demoUser || demoUser.userName !== "telegram_demo") return false;
+  return [
+    ...business.rentals,
+    ...business.rechargeRecords,
+    ...business.accountTransactions,
+    ...business.assetPurchaseRecords,
+  ].every((row) => userIds.has(row.userId));
+}
+
+function isValidClientState(client) {
+  return isRecord(client) &&
+    isNonEmptyString(client.scene) &&
+    client.userId === CLIENT_USER_ID &&
+    (client.selectedCategory === null || isNonEmptyString(client.selectedCategory)) &&
+    Number.isInteger(client.numberPage) && client.numberPage >= 1 &&
+    Number.isInteger(client.recordPage) && client.recordPage >= 1 &&
+    isNullableId(client.selectedNumberId) &&
+    isNullableId(client.selectedPackageId) &&
+    isNullableId(client.activeOrderId) &&
+    isNullableId(client.activeRentalId) &&
+    (client.appliedCoupon === null || isNonEmptyString(client.appliedCoupon)) &&
+    ["PERSONAL_CENTER", "ORDER_PENDING"].includes(client.rechargeReturnScene) &&
+    Array.isArray(client.messages) &&
+    Array.isArray(client.usageRecords);
 }
 
 export function loadPersistedPrototype(
@@ -43,14 +213,8 @@ export function loadPersistedPrototype(
     const parsed = JSON.parse(storageValue ?? "");
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||
-      !Array.isArray(parsed.business?.numbers) ||
-      !Array.isArray(parsed.business?.packages) ||
-      !Array.isArray(parsed.business?.rentals) ||
-      !Array.isArray(parsed.business?.users) ||
-      !Array.isArray(parsed.business?.rechargeRecords) ||
-      !Array.isArray(parsed.business?.accountTransactions) ||
-      !Array.isArray(parsed.business?.assetPurchaseRecords) ||
-      !parsed.client
+      !isValidBusinessState(parsed.business) ||
+      !isValidClientState(parsed.client)
     ) {
       throw new Error("incompatible state");
     }

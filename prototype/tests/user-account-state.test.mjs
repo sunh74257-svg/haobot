@@ -255,6 +255,34 @@ test("zero-value balance payment appends an unchanged ledger transaction", () =>
   );
 });
 
+test("balance payment rejects non-number values instead of coercing them to zero", () => {
+  const invalidAmounts = [
+    null,
+    "",
+    " ",
+    false,
+    true,
+    "0",
+    "12",
+    undefined,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ];
+
+  for (const amount of invalidAmounts) {
+    assert.throws(
+      () => chargeUserBalance(createPrototypeState(), CLIENT_USER_ID, {
+        amount,
+        referenceNo: "GYRENT202607300099",
+        nowIso: "2026-07-30T09:05:00Z",
+      }),
+      /金额不能小于0/,
+      `should reject ${String(amount)}`,
+    );
+  }
+});
+
 test("frozen users cannot recharge or pay by balance", () => {
   const funded = rechargeUserBalance(createPrototypeState(), CLIENT_USER_ID, {
     amount: 100,
