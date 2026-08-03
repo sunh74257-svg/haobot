@@ -1,0 +1,227 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPrototypeState } from "../app/prototype-state.mjs";
+import {
+  CLIENT_USER_ID,
+  adjustUserBalance,
+  chargeUserBalance,
+  filterUsers,
+  getUserCenterMetrics,
+  getUserDetail,
+  getUserById,
+  rechargeUserBalance,
+  setUserFrozen,
+} from "../app/user-account-state.mjs";
+
+test("prototype state exposes one shared account for the demo client", () => {
+  const state = createPrototypeState();
+  const user = state.users.find((item) => item.userId === CLIENT_USER_ID);
+  assert.equal(user.userName, "telegram_demo");
+  assert.equal(typeof user.balance, "number");
+  assert.ok(state.rechargeRecords.every((item) => item.userId));
+  assert.ok(state.accountTransactions.every((item) => item.userId));
+});
+
+test("prototype state exposes exactly one user per rental identity plus demo", () => {
+  const state = createPrototypeState();
+  const rentalUserIds = new Set(state.rentals.map((item) => item.userId));
+
+  assert.equal(state.users.length, rentalUserIds.size + 1);
+  assert.equal(
+    new Set(state.users.map((item) => item.userId)).size,
+    state.users.length,
+  );
+  assert.deepEqual(
+    state.users.slice(1).map((item) => item.userId),
+    [...rentalUserIds],
+  );
+});
+
+test("user filters combine keyword and status", () => {
+  const state = createPrototypeState();
+  assert.deepEqual(
+    filterUsers(state, { keyword: "TG88800001", status: "ACTIVE" })
+      .map((item) => item.userId),
+    [CLIENT_USER_ID],
+  );
+});
+
+test("user detail and metrics derive related records and rentals", () => {
+  const state = createPrototypeState();
+  const detail = getUserDetail(state, CLIENT_USER_ID);
+  const metrics = getUserCenterMetrics(state, state.now);
+  assert.equal(detail.user.userId, CLIENT_USER_ID);
+  assert.ok(Array.isArray(detail.assetPurchases));
+  assert.equal(metrics.totalUsers, state.users.length);
+});
+
+test("user selectors sort history newest-first and derive recharge totals", () => {
+  const state = createPrototypeState();
+  state.rechargeRecords.push(
+    {
+      id: 2,
+      userId: CLIENT_USER_ID,
+      rechargeNo: "GYRECH-EARLIER",
+      amount: 10,
+      method: "MOCK",
+      status: "SUCCESS",
+      createdAt: "2026-07-29T09:00:00Z",
+    },
+    {
+      id: 1,
+      userId: CLIENT_USER_ID,
+      rechargeNo: "GYRECH-LATER",
+      amount: 20,
+      method: "MOCK",
+      status: "SUCCESS",
+      createdAt: "2026-07-30T09:00:00Z",
+    },
+  );
+
+  const [listedUser] = filterUsers(state, { keyword: CLIENT_USER_ID });
+  const detail = getUserDetail(state, CLIENT_USER_ID);
+  const metrics = getUserCenterMetrics(state, "2026-07-30T12:00:00Z");
+
+  assert.equal(listedUser.totalRecharge, 30);
+  assert.equal(listedUser.activeRentalCount, 0);
+  assert.deepEqual(
+    detail.rechargeRecords.map((item) => item.rechargeNo),
+    ["GYRECH-LATER", "GYRECH-EARLIER"],
+  );
+  assert.equal(detail.totalRecharge, 30);
+  assert.equal(metrics.todayRecharge, 20);
+});
+
+test("admin adjustment updates balance and appends an immutable ledger row", () => {
+  const state = createPrototypeState();
+  const result = adjustUserBalance(state, CLIENT_USER_ID, {
+    direction: "CREDIT",
+    amount: 25,
+    reason: "补偿测试",
+    operator: "vast",
+    nowIso: state.now,
+  });
+  assert.equal(getUserById(state, CLIENT_USER_ID).balance, 0);
+  assert.equal(getUserById(result, CLIENT_USER_ID).balance, 25);
+  assert.equal(result.accountTransactions.at(-1).type, "ADMIN_CREDIT");
+  assert.equal(result.accountTransactions.at(-1).amount, 25);
+});
+
+test("admin debit decreases only the cloned balance", () => {
+  const funded = adjustUserBalance(createPrototypeState(), CLIENT_USER_ID, {
+    direction: "CREDIT",
+    amount: 25,
+    reason: "预存测试",
+    operator: "vast",
+    nowIso: "2026-07-30T09:00:00Z",
+  });
+  const result = adjustUserBalance(funded, CLIENT_USER_ID, {
+    direction: "DEBIT",
+    amount: 10,
+    reason: "纠正测试",
+    operator: "vast",
+    nowIso: "2026-07-30T09:05:00Z",
+  });
+
+  assert.equal(getUserById(funded, CLIENT_USER_ID).balance, 25);
+  assert.equal(getUserById(result, CLIENT_USER_ID).balance, 15);
+  assert.equal(result.accountTransactions.at(-1).type, "ADMIN_DEBIT");
+  assert.equal(result.accountTransactions.at(-1).amount, -10);
+});
+
+test("admin debit rejects a resulting negative balance without mutation", () => {
+  const state = createPrototypeState();
+
+  assert.throws(
+    () => adjustUserBalance(state, CLIENT_USER_ID, {
+      direction: "DEBIT",
+      amount: 1,
+      reason: "纠正测试",
+      operator: "vast",
+      nowIso: state.now,
+    }),
+    /余额不足/,
+  );
+  assert.equal(getUserById(state, CLIENT_USER_ID).balance, 0);
+  assert.equal(state.accountTransactions.length, 0);
+});
+
+test("recharge creates a success record and matching income transaction", () => {
+  const state = createPrototypeState();
+  const result = rechargeUserBalance(state, CLIENT_USER_ID, {
+    amount: 100,
+    method: "MOCK",
+    nowIso: state.now,
+  });
+
+  assert.equal(getUserById(state, CLIENT_USER_ID).balance, 0);
+  assert.equal(getUserById(result, CLIENT_USER_ID).balance, 100);
+  assert.deepEqual(
+    {
+      userId: result.rechargeRecords.at(-1).userId,
+      amount: result.rechargeRecords.at(-1).amount,
+      method: result.rechargeRecords.at(-1).method,
+      status: result.rechargeRecords.at(-1).status,
+    },
+    { userId: CLIENT_USER_ID, amount: 100, method: "MOCK", status: "SUCCESS" },
+  );
+  assert.equal(result.accountTransactions.at(-1).type, "RECHARGE");
+  assert.equal(result.accountTransactions.at(-1).amount, 100);
+});
+
+test("balance payment decreases balance and creates a signed payment transaction", () => {
+  const funded = rechargeUserBalance(createPrototypeState(), CLIENT_USER_ID, {
+    amount: 100,
+    method: "MOCK",
+    nowIso: "2026-07-30T09:00:00Z",
+  });
+  const result = chargeUserBalance(funded, CLIENT_USER_ID, {
+    amount: 65,
+    referenceNo: "GYRENT202607300001",
+    nowIso: "2026-07-30T09:05:00Z",
+  });
+
+  assert.equal(getUserById(funded, CLIENT_USER_ID).balance, 100);
+  assert.equal(getUserById(result, CLIENT_USER_ID).balance, 35);
+  assert.deepEqual(
+    {
+      type: result.accountTransactions.at(-1).type,
+      amount: result.accountTransactions.at(-1).amount,
+      beforeBalance: result.accountTransactions.at(-1).beforeBalance,
+      afterBalance: result.accountTransactions.at(-1).afterBalance,
+      referenceNo: result.accountTransactions.at(-1).referenceNo,
+    },
+    {
+      type: "BALANCE_PAYMENT",
+      amount: -65,
+      beforeBalance: 100,
+      afterBalance: 35,
+      referenceNo: "GYRENT202607300001",
+    },
+  );
+});
+
+test("frozen users cannot recharge or pay by balance", () => {
+  const funded = rechargeUserBalance(createPrototypeState(), CLIENT_USER_ID, {
+    amount: 100,
+    method: "MOCK",
+    nowIso: "2026-07-30T08:55:00Z",
+  });
+  const frozen = setUserFrozen(
+    funded, CLIENT_USER_ID, true, "2026-07-30T09:00:00Z",
+  );
+  assert.equal(getUserById(funded, CLIENT_USER_ID).status, "ACTIVE");
+  assert.equal(getUserById(frozen, CLIENT_USER_ID).status, "FROZEN");
+  assert.throws(
+    () => rechargeUserBalance(frozen, CLIENT_USER_ID, {
+      amount: 10, method: "MOCK", nowIso: frozen.now,
+    }),
+    /账户已冻结/,
+  );
+  assert.throws(
+    () => chargeUserBalance(frozen, CLIENT_USER_ID, {
+      amount: 10, referenceNo: "GYRENT202607300002", nowIso: frozen.now,
+    }),
+    /账户已冻结/,
+  );
+});

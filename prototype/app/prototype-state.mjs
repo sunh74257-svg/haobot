@@ -1,3 +1,5 @@
+import { createUserAccountFixtures } from "./user-account-state.mjs";
+
 const now = new Date("2026-07-30T08:25:40Z");
 
 const numberFixtures = [
@@ -41,6 +43,13 @@ const rentalFixtures = [
 ];
 
 export function createPrototypeState() {
+  const rentals = rentalFixtures.map((item) => ({
+    ...item,
+    packageNameSnapshot:
+      packageFixtures.find((packageItem) => packageItem.id === item.packageId)
+        ?.name ?? `${item.durationDays}天套餐`,
+  }));
+  const userAccountFixtures = createUserAccountFixtures(rentals);
   return structuredClone({
     now: now.toISOString(),
     numbers: numberFixtures.map((item) => ({
@@ -59,12 +68,8 @@ export function createPrototypeState() {
         item.id === 5 ? [2, 6, 9, 10] :
         [],
     })),
-    rentals: rentalFixtures.map((item) => ({
-      ...item,
-      packageNameSnapshot:
-        packageFixtures.find((packageItem) => packageItem.id === item.packageId)
-          ?.name ?? `${item.durationDays}天套餐`,
-    })),
+    rentals,
+    ...userAccountFixtures,
   });
 }
 

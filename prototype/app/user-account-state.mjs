@@ -1,0 +1,264 @@
+export const CLIENT_USER_ID = "TG88800001";
+
+const ACTIVE_RENTAL_STATUSES = new Set(["ACTIVE", "QUOTA_USED"]);
+
+function newestFirst(a, b) {
+  return (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
+}
+
+function getUserRentals(state, userId) {
+  return state.rentals
+    .filter((item) => item.userId === userId)
+    .sort(newestFirst);
+}
+
+function getUserRechargeRecords(state, userId) {
+  return state.rechargeRecords
+    .filter((item) => item.userId === userId)
+    .sort(newestFirst);
+}
+
+function getActiveRentalCount(rentals) {
+  return rentals.filter((item) => ACTIVE_RENTAL_STATUSES.has(item.rentalStatus))
+    .length;
+}
+
+function getTotalRecharge(records) {
+  return records
+    .filter((item) => item.status === "SUCCESS")
+    .reduce((sum, item) => sum + item.amount, 0);
+}
+
+export function createUserAccountFixtures(rentals) {
+  const rentalUsers = [...new Map(
+    rentals.map((rental) => [
+      rental.userId,
+      {
+        userId: rental.userId,
+        userName: rental.userName,
+        balance: 0,
+        status: "ACTIVE",
+        registeredAt: rental.createdAt,
+        lastActiveAt: rental.createdAt,
+      },
+    ]),
+  ).values()];
+  return structuredClone({
+    users: [
+      {
+        userId: CLIENT_USER_ID,
+        userName: "telegram_demo",
+        balance: 0,
+        status: "ACTIVE",
+        registeredAt: "2026-07-01T08:00:00Z",
+        lastActiveAt: "2026-07-30T08:25:40Z",
+      },
+      ...rentalUsers,
+    ],
+    rechargeRecords: [],
+    accountTransactions: [],
+    assetPurchaseRecords: [
+      {
+        id: 1,
+        userId: CLIENT_USER_ID,
+        assetType: "ANONYMOUS_NUMBER",
+        assetValue: "+888 0618 2209",
+        orderNo: "GYASSET202607120001",
+        amount: 28,
+        status: "COMPLETED",
+        createdAt: "2026-07-12T09:30:00Z",
+      },
+    ],
+  });
+}
+
+export function getUserById(state, userId) {
+  return state.users.find((item) => item.userId === userId) ?? null;
+}
+
+export function filterUsers(state, filters = {}) {
+  const keyword = (filters.keyword ?? "").trim().toLocaleLowerCase();
+  return state.users
+    .filter((user) => {
+      const matchesKeyword =
+        !keyword ||
+        user.userId.toLocaleLowerCase().includes(keyword) ||
+        user.userName.toLocaleLowerCase().includes(keyword);
+      const matchesStatus = !filters.status || user.status === filters.status;
+      return matchesKeyword && matchesStatus;
+    })
+    .map((user) => {
+      const rentals = getUserRentals(state, user.userId);
+      const rechargeRecords = getUserRechargeRecords(state, user.userId);
+      return {
+        ...user,
+        activeRentalCount: getActiveRentalCount(rentals),
+        totalRecharge: getTotalRecharge(rechargeRecords),
+      };
+    })
+    .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
+}
+
+export function getUserCenterMetrics(state, nowIso) {
+  const today = nowIso.slice(0, 10);
+  return {
+    totalUsers: state.users.length,
+    totalBalance: state.users.reduce((sum, user) => sum + user.balance, 0),
+    todayRecharge: state.rechargeRecords
+      .filter(
+        (item) =>
+          item.status === "SUCCESS" && item.createdAt.slice(0, 10) === today,
+      )
+      .reduce((sum, item) => sum + item.amount, 0),
+    frozenUsers: state.users.filter((user) => user.status === "FROZEN").length,
+  };
+}
+
+export function getUserDetail(state, userId) {
+  const user = getUserById(state, userId);
+  if (!user) return null;
+  const rentals = getUserRentals(state, userId);
+  const rechargeRecords = getUserRechargeRecords(state, userId);
+  return {
+    user: structuredClone(user),
+    activeRentalCount: getActiveRentalCount(rentals),
+    totalRecharge: getTotalRecharge(rechargeRecords),
+    assetPurchases: state.assetPurchaseRecords
+      .filter((item) => item.userId === userId)
+      .sort(newestFirst),
+    rechargeRecords,
+    accountTransactions: state.accountTransactions
+      .filter((item) => item.userId === userId)
+      .sort(newestFirst),
+    rentals,
+  };
+}
+
+function requireUser(state, userId) {
+  const user = getUserById(state, userId);
+  if (!user) throw new Error("用户不存在");
+  return user;
+}
+
+function requirePositiveAmount(amount) {
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    throw new Error("金额必须大于0");
+  }
+  return numericAmount;
+}
+
+function requireActiveUser(user) {
+  if (user.status === "FROZEN") throw new Error("账户已冻结");
+}
+
+function compactUtc(value) {
+  return new Date(value).toISOString().replace(/\D/g, "").slice(0, 14);
+}
+
+function appendTransaction(state, user, transaction) {
+  const id =
+    Math.max(
+      0,
+      ...state.accountTransactions.map((item) => Number(item.id) || 0),
+    ) + 1;
+  const beforeBalance = user.balance;
+  const afterBalance = beforeBalance + transaction.amount;
+  if (afterBalance < 0) throw new Error("余额不足");
+  user.balance = afterBalance;
+  state.accountTransactions.push({
+    id,
+    userId: user.userId,
+    type: transaction.type,
+    amount: transaction.amount,
+    beforeBalance,
+    afterBalance,
+    reason: transaction.reason,
+    operator: transaction.operator,
+    referenceNo: transaction.referenceNo,
+    createdAt: transaction.createdAt,
+  });
+}
+
+export function adjustUserBalance(state, userId, input) {
+  const amount = requirePositiveAmount(input.amount);
+  if (!["CREDIT", "DEBIT"].includes(input.direction)) {
+    throw new Error("调整方向无效");
+  }
+  const reason = (input.reason ?? "").trim();
+  if (!reason) throw new Error("请填写调整原因");
+  const operator = (input.operator ?? "").trim();
+  if (!operator) throw new Error("请填写操作人");
+
+  const next = structuredClone(state);
+  const user = requireUser(next, userId);
+  const signedAmount = input.direction === "CREDIT" ? amount : -amount;
+  appendTransaction(next, user, {
+    type: `ADMIN_${input.direction}`,
+    amount: signedAmount,
+    reason,
+    operator,
+    referenceNo: null,
+    createdAt: input.nowIso,
+  });
+  return next;
+}
+
+export function rechargeUserBalance(state, userId, input) {
+  const amount = requirePositiveAmount(input.amount);
+  if (input.method !== "MOCK") throw new Error("充值方式无效");
+
+  const next = structuredClone(state);
+  const user = requireUser(next, userId);
+  requireActiveUser(user);
+  const id =
+    Math.max(0, ...next.rechargeRecords.map((item) => Number(item.id) || 0)) +
+    1;
+  const rechargeNo =
+    `GYRECH${compactUtc(input.nowIso)}${String(id).padStart(4, "0")}`;
+  next.rechargeRecords.push({
+    id,
+    userId,
+    rechargeNo,
+    amount,
+    method: input.method,
+    status: "SUCCESS",
+    createdAt: input.nowIso,
+  });
+  appendTransaction(next, user, {
+    type: "RECHARGE",
+    amount,
+    reason: "模拟充值",
+    operator: "Telegram Bot",
+    referenceNo: rechargeNo,
+    createdAt: input.nowIso,
+  });
+  return next;
+}
+
+export function chargeUserBalance(state, userId, input) {
+  const amount = requirePositiveAmount(input.amount);
+  const referenceNo = (input.referenceNo ?? "").trim();
+  if (!referenceNo) throw new Error("支付单号不能为空");
+
+  const next = structuredClone(state);
+  const user = requireUser(next, userId);
+  requireActiveUser(user);
+  appendTransaction(next, user, {
+    type: "BALANCE_PAYMENT",
+    amount: -amount,
+    reason: "余额支付",
+    operator: "Telegram Bot",
+    referenceNo,
+    createdAt: input.nowIso,
+  });
+  return next;
+}
+
+export function setUserFrozen(state, userId, frozen, nowIso) {
+  const next = structuredClone(state);
+  const user = requireUser(next, userId);
+  user.status = frozen ? "FROZEN" : "ACTIVE";
+  user.statusUpdatedAt = nowIso;
+  return next;
+}
