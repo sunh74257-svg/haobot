@@ -172,6 +172,29 @@ test("telegram client covers the complete rental lifecycle and mobile guardrails
   assert.match(css, /overflow-x: hidden/);
 });
 
+test("telegram client exposes a complete personal center", async () => {
+  const clientSource = await readFile(
+    new URL("../app/telegram-client.tsx", import.meta.url),
+    "utf8",
+  );
+  const profileSource = await readFile(
+    new URL("../app/telegram-personal-center.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(clientSource, /个人中心/);
+  for (const label of [
+    "匿名号码历史",
+    "用户名购买历史",
+    "充值记录",
+    "账变记录",
+  ]) {
+    assert.match(profileSource, new RegExp(label));
+  }
+  assert.match(profileSource, /暂无.*记录/);
+  assert.match(profileSource, /返回个人中心/);
+});
+
 test("number rows use unified text actions instead of status-specific icons", async () => {
   const source = await readFile(
     new URL("../app/rental-admin.tsx", import.meta.url),

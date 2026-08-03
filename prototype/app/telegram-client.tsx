@@ -17,7 +17,9 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getRemainingSeconds } from "./prototype-state.mjs";
-import { getUserById } from "./user-account-state.mjs";
+import { BotMessage, type InlineAction } from "./telegram-chat-ui";
+import { PersonalCenterScenes } from "./telegram-personal-center";
+import { getUserById, getUserDetail } from "./user-account-state.mjs";
 import {
   applyClientCoupon,
   cancelClientOrder,
@@ -40,19 +42,13 @@ type ClientProps = {
   onReturnAdmin: () => void;
 };
 
-type InlineAction = {
-  label: string;
-  scene?: string;
-  tone?: "accent" | "danger";
-  onClick?: () => void;
-};
-
 const customMenu = [
   ["💎 号码租赁", "NUMBER_CATEGORY"],
   ["👤 我的号码", "MY_NUMBERS"],
   ["📋 我的订单", "MY_ORDERS"],
   ["🎟 优惠码", "COUPON"],
   ["💰 余额充值", "RECHARGE"],
+  ["👤 个人中心", "PERSONAL_CENTER"],
   ["🔍 使用记录", "USAGE_RECORDS"],
   ["📖 租赁规则", "RULES"],
   ["👨‍💻 联系客服", "SUPPORT"],
@@ -92,55 +88,6 @@ function rentalRemainingLabel(endsAt: string, nowIso: string) {
   return `${Math.floor(totalHours / 24)}天${totalHours % 24}小时`;
 }
 
-function InlineKeyboard({
-  actions,
-  onNavigate,
-}: {
-  actions: InlineAction[];
-  onNavigate: (scene: string, label: string) => void;
-}) {
-  return (
-    <div className="tg-inline-keyboard">
-      {actions.map((action) => (
-        <button
-          key={action.label}
-          className={action.tone ? `tone-${action.tone}` : ""}
-          onClick={() =>
-            action.onClick?.() ||
-            (action.scene && onNavigate(action.scene, action.label))
-          }
-        >
-          {action.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function BotMessage({
-  children,
-  actions,
-  nowIso,
-  onNavigate,
-}: {
-  children: React.ReactNode;
-  actions?: InlineAction[];
-  nowIso: string;
-  onNavigate: (scene: string, label: string) => void;
-}) {
-  return (
-    <div className="tg-message-group">
-      <article className="tg-bubble tg-bot-bubble">
-        <div className="tg-message-copy">{children}</div>
-        <time>{timeLabel(nowIso)}</time>
-      </article>
-      {actions && (
-        <InlineKeyboard actions={actions} onNavigate={onNavigate} />
-      )}
-    </div>
-  );
-}
-
 function HomeScene({
   balance,
   nowIso,
@@ -159,6 +106,7 @@ function HomeScene({
         { label: "👤 我的号码", scene: "MY_NUMBERS" },
         { label: "📋 我的订单", scene: "MY_ORDERS" },
         { label: "💰 余额充值", scene: "RECHARGE" },
+        { label: "👤 个人中心", scene: "PERSONAL_CENTER" },
         { label: "📖 租赁规则", scene: "RULES" },
         { label: "👨‍💻 联系客服", scene: "SUPPORT" },
       ]}
@@ -477,10 +425,13 @@ function RechargeScene({
   balance,
   customAmount,
   setCustomAmount,
+  frozen,
+  returnScene,
   nowIso,
   onRecharge,
   onNavigate,
 }: any) {
+  const returnToOrder = returnScene === "ORDER_PENDING";
   return (
     <BotMessage
       nowIso={nowIso}
@@ -488,18 +439,24 @@ function RechargeScene({
       actions={[
         ...[10, 50, 100, 200].map((amount) => ({
           label: `${amount}U`,
+          disabled: frozen,
           onClick: () => onRecharge(amount),
         })),
         {
           label: "模拟充值100U",
+          disabled: frozen,
           onClick: () => onRecharge(100),
           tone: "accent" as const,
         },
-        { label: "返回订单", scene: "ORDER_PENDING" },
+        {
+          label: returnToOrder ? "返回订单" : "返回个人中心",
+          scene: returnToOrder ? "ORDER_PENDING" : "PERSONAL_CENTER",
+        },
       ]}
     >
       <h3>💰 余额充值</h3>
       <p>当前余额：<strong>{money(balance)}</strong></p>
+      {frozen && <p className="tg-frozen-notice">账户已冻结，请联系客服</p>}
       <p>请选择充值金额，或输入自定义金额：</p>
       <label className="tg-input-label">
         <span>自定义金额</span>
@@ -507,11 +464,12 @@ function RechargeScene({
           <input
             type="number"
             min={1}
+            disabled={frozen}
             value={customAmount}
             onChange={(event) => setCustomAmount(event.target.value)}
             placeholder="输入U金额"
           />
-          <button onClick={() => onRecharge(Number(customAmount))}>充值</button>
+          <button disabled={frozen} onClick={() => onRecharge(Number(customAmount))}>充值</button>
         </div>
       </label>
     </BotMessage>
@@ -523,6 +481,7 @@ function BalancePaymentScene({
   balance,
   nowIso,
   loading,
+  frozen,
   onPay,
   onNavigate,
 }: any) {
@@ -532,7 +491,12 @@ function BalancePaymentScene({
       nowIso={nowIso}
       onNavigate={onNavigate}
       actions={
-        enough
+        frozen
+          ? [
+              { label: "账户已冻结", disabled: true },
+              { label: "返回订单", scene: "ORDER_PENDING" },
+            ]
+          : enough
           ? [
               {
                 label: loading ? "处理中…" : `确认支付 ${money(order.payableAmount)}`,
@@ -550,6 +514,7 @@ function BalancePaymentScene({
       <h3>{enough ? "💰 确认余额支付" : "❌ 余额不足"}</h3>
       <p>当前余额：{money(balance)}</p>
       <p>应付金额：{money(order.payableAmount)}</p>
+      {frozen && <p className="tg-frozen-notice">账户已冻结，请联系客服</p>}
       {!enough && (
         <p>还需充值：<strong>{money(order.payableAmount - balance)}</strong></p>
       )}
@@ -1031,11 +996,31 @@ export default function TelegramClientPrototype({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const navigate = (scene: string, label: string) => {
-    setClientState((current: any) => ({
-      ...current,
-      scene,
-      lastUserMessage: label,
-    }));
+    setClientState((current: any) => {
+      const next = {
+        ...current,
+        scene,
+        lastUserMessage: label,
+      };
+      if (scene === "RECHARGE") {
+        next.rechargeReturnScene = [
+          "ORDER_PENDING",
+          "BALANCE_PAYMENT",
+          "BALANCE_INSUFFICIENT",
+        ].includes(current.scene)
+          ? "ORDER_PENDING"
+          : "PERSONAL_CENTER";
+      }
+      if ([
+        "ANONYMOUS_HISTORY",
+        "USERNAME_HISTORY",
+        "RECHARGE_RECORDS",
+        "ACCOUNT_TRANSACTIONS",
+      ].includes(scene)) {
+        next.recordPage = 1;
+      }
+      return next;
+    });
   };
   const selectedNumber = businessState.numbers.find(
     (item: any) => item.id === clientState.selectedNumberId,
@@ -1050,6 +1035,7 @@ export default function TelegramClientPrototype({
     (item: any) => item.id === clientState.activeRentalId,
   );
   const currentUser = getUserById(businessState, clientState.userId);
+  const userDetail = getUserDetail(businessState, clientState.userId);
   const balance = currentUser?.balance ?? 0;
   const ownedRentals = businessState.rentals.filter(
     (item: any) =>
@@ -1402,6 +1388,24 @@ export default function TelegramClientPrototype({
               onNavigate={navigate}
             />
           )}
+          {[
+            "PERSONAL_CENTER",
+            "ANONYMOUS_HISTORY",
+            "USERNAME_HISTORY",
+            "RECHARGE_RECORDS",
+            "ACCOUNT_TRANSACTIONS",
+          ].includes(clientState.scene) && (
+            <PersonalCenterScenes
+              scene={clientState.scene}
+              detail={userDetail}
+              nowIso={nowIso}
+              page={clientState.recordPage}
+              onPage={(recordPage: number) =>
+                setClientState((current: any) => ({ ...current, recordPage }))
+              }
+              onNavigate={navigate}
+            />
+          )}
           {clientState.scene === "RULES" && (
             <RulesScene nowIso={nowIso} onNavigate={navigate} />
           )}
@@ -1490,6 +1494,8 @@ export default function TelegramClientPrototype({
               balance={balance}
               customAmount={customRecharge}
               setCustomAmount={setCustomRecharge}
+              frozen={currentUser?.status === "FROZEN"}
+              returnScene={clientState.rechargeReturnScene}
               nowIso={nowIso}
               onRecharge={recharge}
               onNavigate={navigate}
@@ -1504,6 +1510,7 @@ export default function TelegramClientPrototype({
                 balance={balance}
                 nowIso={nowIso}
                 loading={loading === "BALANCE"}
+                frozen={currentUser?.status === "FROZEN"}
                 onPay={() => completePayment("BALANCE", 1200)}
                 onNavigate={navigate}
               />
@@ -1666,6 +1673,11 @@ export default function TelegramClientPrototype({
             "UPGRADE_UNLIMITED",
             "MY_ORDERS",
             "USAGE_RECORDS",
+            "PERSONAL_CENTER",
+            "ANONYMOUS_HISTORY",
+            "USERNAME_HISTORY",
+            "RECHARGE_RECORDS",
+            "ACCOUNT_TRANSACTIONS",
           ].includes(clientState.scene) && (
             <PlaceholderScene
               scene={clientState.scene}
