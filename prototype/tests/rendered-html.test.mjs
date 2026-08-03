@@ -195,6 +195,32 @@ test("telegram client exposes a complete personal center", async () => {
   assert.match(profileSource, /返回个人中心/);
 });
 
+test("admin exposes a unified user center", async () => {
+  const shell = await readFile(
+    new URL("../app/rental-admin.tsx", import.meta.url),
+    "utf8",
+  );
+  const users = await readFile(
+    new URL("../app/user-admin.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(shell, /用户中心/);
+  for (const label of [
+    "用户总数",
+    "账户余额合计",
+    "今日充值",
+    "冻结账户",
+    "查看详情",
+    "调整余额",
+    "资产历史",
+    "租赁订单",
+  ]) {
+    assert.match(users, new RegExp(label));
+  }
+  assert.match(users, /调整原因/);
+});
+
 test("number rows use unified text actions instead of status-specific icons", async () => {
   const source = await readFile(
     new URL("../app/rental-admin.tsx", import.meta.url),

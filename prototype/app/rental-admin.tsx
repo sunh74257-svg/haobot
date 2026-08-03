@@ -22,9 +22,11 @@ import {
   Settings2,
   ShieldCheck,
   Smartphone,
+  Users,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Pagination } from "./admin-ui";
 import {
   applyRentalAction,
   buildImportedNumbers,
@@ -50,14 +52,16 @@ import {
   serializePrototype,
   TELEGRAM_STORAGE_KEY,
 } from "./telegram-client-state.mjs";
+import UserAdminPage from "./user-admin";
 
-type PageKey = "overview" | "resources" | "rentals";
+type PageKey = "overview" | "resources" | "rentals" | "users";
 type ResourceTab = "numbers" | "packages";
 
 const menus = [
   { key: "overview" as PageKey, label: "租赁概览", icon: LayoutDashboard },
   { key: "resources" as PageKey, label: "号码资源管理", icon: Boxes },
   { key: "rentals" as PageKey, label: "租赁管理", icon: FileText },
+  { key: "users" as PageKey, label: "用户中心", icon: Users },
 ];
 
 const statusLabel: Record<string, string> = {
@@ -83,6 +87,7 @@ const pageDescription: Record<PageKey, string> = {
   overview: "实时掌握号码库存、租赁状态与待处理业务",
   resources: "统一维护号码优先级、租期价格与适用套餐",
   rentals: "统一处理订单支付、租期和使用次数",
+  users: "统一管理用户资料、账户余额与冻结状态",
 };
 
 const money = (value: number) =>
@@ -293,6 +298,14 @@ export default function RentalAdminPrototype() {
           )}
           {activePage === "rentals" && (
             <RentalsPage state={state} setState={setState} setToast={setToast} nowIso={nowIso} />
+          )}
+          {activePage === "users" && (
+            <UserAdminPage
+              state={state}
+              setState={setState}
+              setToast={setToast}
+              nowIso={nowIso}
+            />
           )}
         </main>
       </div>
@@ -651,11 +664,4 @@ function ModalFooter({ onClose, onConfirm, label, disabled }: any) {
 
 function ConfirmDialog({ title, description, reason, setReason, onClose, onConfirm, children }: any) {
   return <Modal title={title} subtitle={description} onClose={onClose}><div className="change-preview"><div><span>操作影响</span><strong>租赁状态与号码占用状态将同步更新</strong></div><RefreshCw size={18} /></div>{children && <div className="action-extra">{children}</div>}<label className="textarea-label"><span>操作原因 <b>*</b></span><textarea rows={4} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="请填写本次操作原因，便于后续追溯" />{!reason.trim() && <small className="danger-text">请填写操作原因</small>}</label><ModalFooter onClose={onClose} onConfirm={onConfirm} disabled={!reason.trim()} label="确认处理" /></Modal>;
-}
-
-function Pagination({ total, page = 1, pageSize = 10, onPageChange = () => {}, onPageSizeChange = () => {} }: any) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const pages = Array.from({ length: totalPages }, (_, index) => index + 1);
-  return <div className="pagination"><span>共 {total} 条</span><button disabled={safePage <= 1} onClick={() => onPageChange(safePage - 1)}>‹</button>{pages.map((item) => <button key={item} className={item === safePage ? "active" : ""} onClick={() => onPageChange(item)}>{item}</button>)}<button disabled={safePage >= totalPages} onClick={() => onPageChange(safePage + 1)}>›</button><select aria-label="每页条数" value={pageSize} onChange={(event) => onPageSizeChange(Number(event.target.value))}><option value={10}>10条/页</option><option value={20}>20条/页</option></select></div>;
 }

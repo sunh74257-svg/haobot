@@ -1,0 +1,679 @@
+"use client";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import {
+  CircleDollarSign,
+  FileText,
+  Search,
+  Snowflake,
+  UsersRound,
+  WalletCards,
+  X,
+} from "lucide-react";
+import { useState } from "react";
+import { Pagination } from "./admin-ui";
+import { formatDateTime, paginateRows } from "./prototype-state.mjs";
+import {
+  adjustUserBalance,
+  filterUsers,
+  getUserCenterMetrics,
+  getUserDetail,
+  setUserFrozen,
+} from "./user-account-state.mjs";
+
+type DetailTab =
+  | "basic"
+  | "assets"
+  | "recharges"
+  | "transactions"
+  | "rentals";
+
+type AdjustmentForm = {
+  direction: "CREDIT" | "DEBIT";
+  amount: string;
+  reason: string;
+};
+
+const detailTabs: { key: DetailTab; label: string }[] = [
+  { key: "basic", label: "基本资料" },
+  { key: "assets", label: "资产历史" },
+  { key: "recharges", label: "充值记录" },
+  { key: "transactions", label: "账变记录" },
+  { key: "rentals", label: "租赁订单" },
+];
+
+const money = (value: number) =>
+  `${new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value)} U`;
+
+const dateTime = (value?: string | null) => formatDateTime(value);
+
+const accountStatusLabel: Record<string, string> = {
+  ACTIVE: "正常",
+  FROZEN: "已冻结",
+};
+
+const assetTypeLabel: Record<string, string> = {
+  ANONYMOUS_NUMBER: "匿名号码",
+  USERNAME: "用户名",
+};
+
+const transactionTypeLabel: Record<string, string> = {
+  ADMIN_CREDIT: "后台加款",
+  ADMIN_DEBIT: "后台扣款",
+  RECHARGE: "充值",
+  BALANCE_PAYMENT: "余额支付",
+};
+
+const rentalStatusLabel: Record<string, string> = {
+  PENDING_PAYMENT: "待支付",
+  ACTIVE: "使用中",
+  QUOTA_USED: "次数用完",
+  EXPIRED: "已过期",
+  CANCELLED: "已取消",
+  TERMINATED: "已终止",
+  COMPLETED: "已完成",
+};
+
+export default function UserAdminPage({
+  state,
+  setState,
+  setToast,
+  nowIso,
+}: any) {
+  const [draftKeyword, setDraftKeyword] = useState("");
+  const [draftStatus, setDraftStatus] = useState("");
+  const [filters, setFilters] = useState({ keyword: "", status: "" });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<DetailTab>("basic");
+  const [adjustingUserId, setAdjustingUserId] = useState<string | null>(null);
+  const [adjustment, setAdjustment] = useState<AdjustmentForm>({
+    direction: "CREDIT",
+    amount: "",
+    reason: "",
+  });
+  const [adjustmentError, setAdjustmentError] = useState("");
+  const [freezeUserId, setFreezeUserId] = useState<string | null>(null);
+
+  const metrics = getUserCenterMetrics(state, nowIso);
+  const filteredRows = filterUsers(state, filters);
+  const pageData = paginateRows(filteredRows, page, pageSize);
+  const selectedDetail = selectedUserId
+    ? getUserDetail(state, selectedUserId)
+    : null;
+  const adjustingUser = adjustingUserId
+    ? state.users.find((user: any) => user.userId === adjustingUserId)
+    : null;
+  const freezingUser = freezeUserId
+    ? state.users.find((user: any) => user.userId === freezeUserId)
+    : null;
+
+  const metricCards = [
+    {
+      label: "用户总数",
+      value: metrics.totalUsers,
+      unit: "人",
+      icon: UsersRound,
+      tone: "blue",
+    },
+    {
+      label: "账户余额合计",
+      value: money(metrics.totalBalance),
+      unit: "",
+      icon: WalletCards,
+      tone: "green",
+    },
+    {
+      label: "今日充值",
+      value: money(metrics.todayRecharge),
+      unit: "",
+      icon: CircleDollarSign,
+      tone: "cyan",
+    },
+    {
+      label: "冻结账户",
+      value: metrics.frozenUsers,
+      unit: "人",
+      icon: Snowflake,
+      tone: "red",
+    },
+  ];
+
+  const applyFilters = () => {
+    setFilters({ keyword: draftKeyword, status: draftStatus });
+    setPage(1);
+  };
+
+  const resetFilters = () => {
+    setDraftKeyword("");
+    setDraftStatus("");
+    setFilters({ keyword: "", status: "" });
+    setPage(1);
+  };
+
+  const openDetail = (userId: string) => {
+    setSelectedUserId(userId);
+    setDetailTab("basic");
+  };
+
+  const openAdjustment = (userId: string) => {
+    setAdjustingUserId(userId);
+    setAdjustment({ direction: "CREDIT", amount: "", reason: "" });
+    setAdjustmentError("");
+  };
+
+  const submitAdjustment = () => {
+    if (!adjustingUserId) return;
+    try {
+      const next = adjustUserBalance(state, adjustingUserId, {
+        direction: adjustment.direction,
+        amount: adjustment.amount,
+        reason: adjustment.reason,
+        operator: "vast",
+        nowIso,
+      });
+      setState(next);
+      setAdjustingUserId(null);
+      setAdjustmentError("");
+      setToast("用户余额已调整");
+    } catch (error: any) {
+      setAdjustmentError(error.message);
+    }
+  };
+
+  const toggleFrozen = (user: any) => {
+    if (user.status === "FROZEN") {
+      setState((current: any) =>
+        setUserFrozen(current, user.userId, false, nowIso),
+      );
+      setToast("账户已解冻");
+      return;
+    }
+    setFreezeUserId(user.userId);
+  };
+
+  const confirmFreeze = () => {
+    if (!freezeUserId) return;
+    setState((current: any) =>
+      setUserFrozen(current, freezeUserId, true, nowIso),
+    );
+    setFreezeUserId(null);
+    setToast("账户已冻结");
+  };
+
+  const numericAmount = Number(adjustment.amount);
+  const signedAmount =
+    adjustment.direction === "CREDIT" ? numericAmount : -numericAmount;
+  const previewBalance =
+    adjustingUser && Number.isFinite(numericAmount) && numericAmount > 0
+      ? adjustingUser.balance + signedAmount
+      : adjustingUser?.balance ?? 0;
+
+  return (
+    <>
+      <section className="user-metrics-grid">
+        {metricCards.map(({ label, value, unit, icon: Icon, tone }) => (
+          <article className="user-metric-card" key={label}>
+            <div className={`metric-icon ${tone}`}>
+              <Icon size={21} />
+            </div>
+            <div>
+              <span>{label}</span>
+              <strong>
+                {value} {unit && <small>{unit}</small>}
+              </strong>
+            </div>
+          </article>
+        ))}
+      </section>
+
+      <section className="panel filter-panel">
+        <div className="user-filter">
+          <div className="input-with-icon">
+            <Search size={15} />
+            <input
+              value={draftKeyword}
+              onChange={(event) => setDraftKeyword(event.target.value)}
+              onKeyDown={(event) => event.key === "Enter" && applyFilters()}
+              placeholder="搜索用户名或 UID"
+            />
+          </div>
+          <select
+            aria-label="账户状态"
+            value={draftStatus}
+            onChange={(event) => setDraftStatus(event.target.value)}
+          >
+            <option value="">全部账户状态</option>
+            <option value="ACTIVE">正常</option>
+            <option value="FROZEN">已冻结</option>
+          </select>
+          <button className="primary-button" onClick={applyFilters}>
+            <Search size={15} /> 查询
+          </button>
+          <button className="plain-button" onClick={resetFilters}>
+            重置
+          </button>
+        </div>
+      </section>
+
+      <section className="panel table-panel user-table-panel">
+        <div className="table-toolbar">
+          <div>
+            <h2>用户账户列表</h2>
+            <p>资料、余额和租赁数据统一展示 · 当前筛选 {filteredRows.length} 条</p>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>用户名</th>
+                <th>UID</th>
+                <th>当前余额</th>
+                <th>有效租赁</th>
+                <th>累计充值</th>
+                <th>账户状态</th>
+                <th>最后活跃时间</th>
+                <th className="sticky-action">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pageData.rows.map((user: any) => (
+                <tr key={user.userId}>
+                  <td>
+                    <span className="user-cell">
+                      <i>{user.userName.slice(0, 1).toUpperCase()}</i>
+                      <span>{user.userName}</span>
+                    </span>
+                  </td>
+                  <td className="user-id-cell">{user.userId}</td>
+                  <td className="money-cell">{money(user.balance)}</td>
+                  <td>{user.activeRentalCount} 笔</td>
+                  <td>{money(user.totalRecharge)}</td>
+                  <td>
+                    <span
+                      className={`account-state-chip ${user.status.toLowerCase()}`}
+                    >
+                      <i />
+                      {accountStatusLabel[user.status] ?? user.status}
+                    </span>
+                  </td>
+                  <td>{dateTime(user.lastActiveAt)}</td>
+                  <td className="sticky-action">
+                    <div className="user-row-actions">
+                      <button onClick={() => openDetail(user.userId)}>
+                        查看详情
+                      </button>
+                      <button onClick={() => openAdjustment(user.userId)}>
+                        调整余额
+                      </button>
+                      <span className="user-freeze-control">
+                        <button
+                          className={`switch ${user.status === "FROZEN" ? "on frozen" : ""}`}
+                          aria-label="账户冻结状态"
+                          aria-pressed={user.status === "FROZEN"}
+                          title={user.status === "FROZEN" ? "解冻账户" : "冻结账户"}
+                          onClick={() => toggleFrozen(user)}
+                        >
+                          <i />
+                        </button>
+                        <small>冻结</small>
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {pageData.rows.length === 0 && (
+            <div className="table-empty">没有符合当前条件的用户</div>
+          )}
+        </div>
+        <Pagination
+          total={filteredRows.length}
+          page={pageData.page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(size: number) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+        />
+      </section>
+
+      {selectedDetail && (
+        <UserDetailDrawer
+          detail={selectedDetail}
+          tab={detailTab}
+          onTab={setDetailTab}
+          onClose={() => setSelectedUserId(null)}
+        />
+      )}
+
+      {adjustingUser && (
+        <AdjustmentDialog
+          user={adjustingUser}
+          form={adjustment}
+          setForm={setAdjustment}
+          previewBalance={previewBalance}
+          error={adjustmentError}
+          onClose={() => setAdjustingUserId(null)}
+          onConfirm={submitAdjustment}
+        />
+      )}
+
+      {freezingUser && (
+        <FreezeDialog
+          user={freezingUser}
+          onClose={() => setFreezeUserId(null)}
+          onConfirm={confirmFreeze}
+        />
+      )}
+    </>
+  );
+}
+
+function UserDetailDrawer({ detail, tab, onTab, onClose }: any) {
+  return (
+    <div className="overlay">
+      <aside className="drawer user-detail-drawer">
+        <header>
+          <div>
+            <span className="eyebrow">用户账户详情</span>
+            <h2>{detail.user.userName}</h2>
+            <p>{detail.user.userId}</p>
+          </div>
+          <button className="icon-button" onClick={onClose} aria-label="关闭用户详情">
+            <X size={19} />
+          </button>
+        </header>
+        <div className="drawer-status">
+          <span
+            className={`account-state-chip ${detail.user.status.toLowerCase()}`}
+          >
+            <i />
+            {accountStatusLabel[detail.user.status] ?? detail.user.status}
+          </span>
+          <span>
+            余额 {money(detail.user.balance)} · 有效租赁 {detail.activeRentalCount} 笔
+          </span>
+        </div>
+        <nav className="drawer-tabs user-drawer-tabs">
+          {detailTabs.map((item) => (
+            <button
+              key={item.key}
+              className={tab === item.key ? "active" : ""}
+              onClick={() => onTab(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="drawer-body">
+          {tab === "basic" && <BasicDetail detail={detail} />}
+          {tab === "assets" && <AssetRecords records={detail.assetPurchases} />}
+          {tab === "recharges" && (
+            <RechargeRecords records={detail.rechargeRecords} />
+          )}
+          {tab === "transactions" && (
+            <TransactionRecords records={detail.accountTransactions} />
+          )}
+          {tab === "rentals" && <RentalRecords records={detail.rentals} />}
+        </div>
+        <footer className="drawer-footer">
+          <button className="plain-button" onClick={onClose}>
+            关闭
+          </button>
+        </footer>
+      </aside>
+    </div>
+  );
+}
+
+function BasicDetail({ detail }: any) {
+  const items = [
+    ["用户名", detail.user.userName],
+    ["UID", detail.user.userId],
+    ["账户状态", accountStatusLabel[detail.user.status] ?? detail.user.status],
+    ["当前余额", money(detail.user.balance)],
+    ["注册时间", dateTime(detail.user.registeredAt)],
+    ["最后活跃时间", dateTime(detail.user.lastActiveAt)],
+  ];
+  return (
+    <div className="user-basic-grid">
+      {items.map(([label, value]) => (
+        <div key={label}>
+          <span>{label}</span>
+          <strong>{value}</strong>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AssetRecords({ records }: any) {
+  if (!records.length) return <UserRecordsEmpty />;
+  return (
+    <div className="user-detail-records">
+      {records.map((record: any) => (
+        <article key={record.id}>
+          <div>
+            <strong>{record.assetValue}</strong>
+            <span>{assetTypeLabel[record.assetType] ?? record.assetType}</span>
+          </div>
+          <div className="record-meta">
+            <b>{money(record.amount)}</b>
+            <small>{dateTime(record.createdAt)}</small>
+          </div>
+          <p>{record.orderNo} · {record.status}</p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function RechargeRecords({ records }: any) {
+  if (!records.length) return <UserRecordsEmpty />;
+  return (
+    <div className="user-detail-records">
+      {records.map((record: any) => (
+        <article key={record.id}>
+          <div>
+            <strong>{record.rechargeNo}</strong>
+            <span>{record.method === "MOCK" ? "模拟充值" : record.method}</span>
+          </div>
+          <div className="record-meta">
+            <b className="ledger-amount credit">+{money(record.amount)}</b>
+            <small>{dateTime(record.createdAt)}</small>
+          </div>
+          <p>状态：{record.status === "SUCCESS" ? "成功" : record.status}</p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function TransactionRecords({ records }: any) {
+  if (!records.length) return <UserRecordsEmpty />;
+  return (
+    <div className="user-detail-records">
+      {records.map((record: any) => (
+        <article key={record.id}>
+          <div>
+            <strong>{transactionTypeLabel[record.type] ?? record.type}</strong>
+            <span>{record.reason}</span>
+          </div>
+          <div className="record-meta">
+            <b className={`ledger-amount ${record.amount >= 0 ? "credit" : "debit"}`}>
+              {record.amount >= 0 ? "+" : "-"}{money(Math.abs(record.amount))}
+            </b>
+            <small>{dateTime(record.createdAt)}</small>
+          </div>
+          <p>
+            {money(record.beforeBalance)} → {money(record.afterBalance)} · 操作人 {record.operator}
+          </p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function RentalRecords({ records }: any) {
+  if (!records.length) return <UserRecordsEmpty />;
+  return (
+    <div className="user-detail-records">
+      {records.map((record: any) => (
+        <article key={record.id}>
+          <div>
+            <strong>{record.rentalNo || record.orderNo}</strong>
+            <span>{record.packageNameSnapshot}</span>
+          </div>
+          <div className="record-meta">
+            <b>{money(record.payableAmount)}</b>
+            <small>{dateTime(record.createdAt)}</small>
+          </div>
+          <p>
+            {record.orderNo} · {rentalStatusLabel[record.rentalStatus] ?? record.rentalStatus}
+          </p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function UserRecordsEmpty() {
+  return (
+    <div className="user-records-empty">
+      <div><FileText size={25} /></div>
+      <strong>暂无记录</strong>
+      <span>当前用户还没有相关历史数据</span>
+    </div>
+  );
+}
+
+function AdjustmentDialog({
+  user,
+  form,
+  setForm,
+  previewBalance,
+  error,
+  onClose,
+  onConfirm,
+}: any) {
+  return (
+    <UserModal
+      title="调整余额"
+      subtitle={`${user.userName} · ${user.userId}`}
+      onClose={onClose}
+    >
+      <div className="adjustment-preview">
+        <div>
+          <span>当前余额</span>
+          <strong>{money(user.balance)}</strong>
+        </div>
+        <span>→</span>
+        <div>
+          <span>调整后余额</span>
+          <strong className={previewBalance < 0 ? "invalid" : ""}>
+            {money(previewBalance)}
+          </strong>
+        </div>
+      </div>
+      <div className="adjustment-form">
+        <label>
+          <span>调整方向</span>
+          <select
+            value={form.direction}
+            onChange={(event) =>
+              setForm((current: AdjustmentForm) => ({
+                ...current,
+                direction: event.target.value as AdjustmentForm["direction"],
+              }))
+            }
+          >
+            <option value="CREDIT">加款</option>
+            <option value="DEBIT">扣款</option>
+          </select>
+        </label>
+        <label>
+          <span>调整金额</span>
+          <input
+            type="number"
+            min="0.01"
+            step="0.01"
+            value={form.amount}
+            onChange={(event) =>
+              setForm((current: AdjustmentForm) => ({
+                ...current,
+                amount: event.target.value,
+              }))
+            }
+            placeholder="请输入大于 0 的金额"
+          />
+        </label>
+        <label className="span-2 textarea-label">
+          <span>调整原因 <b>*</b></span>
+          <textarea
+            rows={4}
+            value={form.reason}
+            onChange={(event) =>
+              setForm((current: AdjustmentForm) => ({
+                ...current,
+                reason: event.target.value,
+              }))
+            }
+            placeholder="请填写本次调整原因，便于后续追溯"
+          />
+        </label>
+      </div>
+      {error && <div className="user-dialog-error">{error}</div>}
+      <div className="modal-footer">
+        <button className="plain-button" onClick={onClose}>取消</button>
+        <button className="primary-button" onClick={onConfirm}>确认调整</button>
+      </div>
+    </UserModal>
+  );
+}
+
+function FreezeDialog({ user, onClose, onConfirm }: any) {
+  return (
+    <UserModal title="确认冻结账户" subtitle={`${user.userName} · ${user.userId}`} onClose={onClose}>
+      <div className="freeze-confirmation">
+        <div><Snowflake size={24} /></div>
+        <section>
+          <strong>冻结后将限制资金操作</strong>
+          <p>用户仍可查看个人中心和历史记录，但无法充值或使用余额支付。</p>
+          <small>现有租赁、订单和历史记录不会被删除或改变。</small>
+        </section>
+      </div>
+      <div className="modal-footer">
+        <button className="plain-button" onClick={onClose}>取消</button>
+        <button className="primary-button freeze-button" onClick={onConfirm}>确认冻结</button>
+      </div>
+    </UserModal>
+  );
+}
+
+function UserModal({ title, subtitle, onClose, children }: any) {
+  return (
+    <div className="overlay modal-overlay">
+      <section className="modal user-modal">
+        <header>
+          <div>
+            <h2>{title}</h2>
+            <p>{subtitle}</p>
+          </div>
+          <button className="icon-button" onClick={onClose} aria-label="关闭弹窗">
+            <X size={18} />
+          </button>
+        </header>
+        <div className="modal-body">{children}</div>
+      </section>
+    </div>
+  );
+}

@@ -146,6 +146,33 @@ test("admin debit rejects a resulting negative balance without mutation", () => 
   assert.equal(state.accountTransactions.length, 0);
 });
 
+test("admin debit requires a reason and sufficient balance", () => {
+  const state = createPrototypeState();
+
+  assert.throws(
+    () => adjustUserBalance(state, CLIENT_USER_ID, {
+      direction: "DEBIT",
+      amount: 1,
+      reason: "",
+      operator: "vast",
+      nowIso: state.now,
+    }),
+    /请填写调整原因/,
+  );
+  assert.throws(
+    () => adjustUserBalance(state, CLIENT_USER_ID, {
+      direction: "DEBIT",
+      amount: getUserById(state, CLIENT_USER_ID).balance + 1,
+      reason: "纠正测试",
+      operator: "vast",
+      nowIso: state.now,
+    }),
+    /余额不足/,
+  );
+  assert.equal(getUserById(state, CLIENT_USER_ID).balance, 0);
+  assert.equal(state.accountTransactions.length, 0);
+});
+
 test("recharge creates a success record and matching income transaction", () => {
   const state = createPrototypeState();
   const result = rechargeUserBalance(state, CLIENT_USER_ID, {
