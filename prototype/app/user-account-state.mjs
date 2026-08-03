@@ -148,6 +148,14 @@ function requirePositiveAmount(amount) {
   return numericAmount;
 }
 
+function requireNonNegativeAmount(amount) {
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount < 0) {
+    throw new Error("金额不能小于0");
+  }
+  return numericAmount;
+}
+
 function requireActiveUser(user) {
   if (user.status === "FROZEN") throw new Error("账户已冻结");
 }
@@ -237,7 +245,7 @@ export function rechargeUserBalance(state, userId, input) {
 }
 
 export function chargeUserBalance(state, userId, input) {
-  const amount = requirePositiveAmount(input.amount);
+  const amount = requireNonNegativeAmount(input.amount);
   const referenceNo = (input.referenceNo ?? "").trim();
   if (!referenceNo) throw new Error("支付单号不能为空");
 
@@ -246,7 +254,7 @@ export function chargeUserBalance(state, userId, input) {
   requireActiveUser(user);
   appendTransaction(next, user, {
     type: "BALANCE_PAYMENT",
-    amount: -amount,
+    amount: amount === 0 ? 0 : -amount,
     reason: "余额支付",
     operator: "Telegram Bot",
     referenceNo,

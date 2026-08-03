@@ -319,6 +319,9 @@ export function createRenewalOrder(
   if (!rental || !["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus)) {
     throw new Error("当前租赁不可续租");
   }
+  if (rental.userId !== clientState.userId) {
+    throw new Error("无权操作该租赁");
+  }
   if (![30, 60, 90].includes(durationDays)) {
     throw new Error("续租周期无效");
   }
@@ -353,6 +356,9 @@ export function createUpgradeOrder(
     rental.packageMode !== "LIMITED"
   ) {
     throw new Error("当前租赁不可升级");
+  }
+  if (rental.userId !== clientState.userId) {
+    throw new Error("无权操作该租赁");
   }
   const remainingDays = Math.max(
     1,
@@ -432,6 +438,9 @@ export function completeClientPayment(
   let order = business.rentals.find((item) => item.id === orderId);
   if (!order || order.rentalStatus !== "PENDING_PAYMENT") {
     throw new Error("当前订单不可支付");
+  }
+  if (order.userId !== client.userId) {
+    throw new Error("无权支付该订单");
   }
   if (Date.parse(order.expiresAt) <= Date.parse(nowIso)) {
     throw new Error("订单已超时");

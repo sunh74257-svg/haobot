@@ -201,6 +201,33 @@ test("balance payment decreases balance and creates a signed payment transaction
   );
 });
 
+test("zero-value balance payment appends an unchanged ledger transaction", () => {
+  const state = createPrototypeState();
+  const result = chargeUserBalance(state, CLIENT_USER_ID, {
+    amount: 0,
+    referenceNo: "GYRENT202607300000",
+    nowIso: "2026-07-30T09:05:00Z",
+  });
+
+  assert.equal(state.accountTransactions.length, 0);
+  assert.deepEqual(
+    {
+      type: result.accountTransactions.at(-1).type,
+      amount: result.accountTransactions.at(-1).amount,
+      beforeBalance: result.accountTransactions.at(-1).beforeBalance,
+      afterBalance: result.accountTransactions.at(-1).afterBalance,
+      referenceNo: result.accountTransactions.at(-1).referenceNo,
+    },
+    {
+      type: "BALANCE_PAYMENT",
+      amount: 0,
+      beforeBalance: 0,
+      afterBalance: 0,
+      referenceNo: "GYRENT202607300000",
+    },
+  );
+});
+
 test("frozen users cannot recharge or pay by balance", () => {
   const funded = rechargeUserBalance(createPrototypeState(), CLIENT_USER_ID, {
     amount: 100,

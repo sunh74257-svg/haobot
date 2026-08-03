@@ -263,6 +263,62 @@ test("balance payment rejects an insufficient balance", () => {
   );
 });
 
+test("balance payment rejects an order owned by another user", () => {
+  const business = rechargeClientBalance(
+    createPrototypeState(),
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const client = createTelegramClientState();
+
+  assert.throws(
+    () =>
+      completeClientPayment(
+        business,
+        client,
+        102,
+        "BALANCE",
+        "2026-07-30T08:25:40Z",
+      ),
+    /无权支付/,
+  );
+  assert.equal(getUserById(business, CLIENT_USER_ID).balance, 100);
+  assert.equal(business.accountTransactions.length, 1);
+});
+
+test("fully discounted balance payment records a zero-value ledger row", () => {
+  const nowIso = "2026-07-30T08:25:40Z";
+  const pending = createPendingOrder(
+    createPrototypeState(),
+    createTelegramClientState(),
+    16,
+    1,
+    nowIso,
+  );
+  const order = pending.business.rentals.find(
+    (item) => item.id === pending.order.id,
+  );
+  order.discountAmount = order.originalAmount + order.extraAmount;
+  order.payableAmount = 0;
+
+  const result = completeClientPayment(
+    pending.business,
+    pending.client,
+    pending.order.id,
+    "BALANCE",
+    nowIso,
+  );
+  const transaction = result.business.accountTransactions.at(-1);
+
+  assert.equal(getUserById(result.business, CLIENT_USER_ID).balance, 0);
+  assert.equal(transaction.type, "BALANCE_PAYMENT");
+  assert.equal(transaction.amount, 0);
+  assert.equal(transaction.beforeBalance, 0);
+  assert.equal(transaction.afterBalance, 0);
+  assert.equal(transaction.referenceNo, result.order.orderNo);
+  assert.equal(result.order.paymentStatus, "PAID");
+});
+
 test("successful code receipt consumes one limited quota and records usage", () => {
   const nowIso = "2026-07-30T08:25:40Z";
   const funded = rechargeClientBalance(createPrototypeState(), 100, nowIso);
@@ -320,18 +376,65 @@ test("zero remaining quota blocks code receipt without releasing the number", ()
   );
 });
 
-test("paid renewal extends from the original end date and adds limited quota", () => {
-  const business = rechargeClientBalance(
-    createPrototypeState(),
-    500,
-    "2026-07-30T08:25:40Z",
+test("renewal rejects a rental owned by another user", () => {
+  const business = createPrototypeState();
+
+  assert.throws(
+    () =>
+      createRenewalOrder(
+        business,
+        createTelegramClientState(),
+        101,
+        30,
+        "2026-07-30T08:25:40Z",
+      ),
+    /无权操作/,
   );
-  const target = business.rentals.find((item) => item.id === 101);
+});
+
+test("upgrade rejects a rental owned by another user", () => {
+  const business = createPrototypeState();
+
+  assert.throws(
+    () =>
+      createUpgradeOrder(
+        business,
+        createTelegramClientState(),
+        101,
+        "2026-07-30T08:25:40Z",
+      ),
+    /无权操作/,
+  );
+});
+
+function createActiveClientRental(nowIso = "2026-07-30T08:25:40Z") {
+  const funded = rechargeClientBalance(createPrototypeState(), 500, nowIso);
+  const pending = createPendingOrder(
+    funded,
+    createTelegramClientState(),
+    16,
+    1,
+    nowIso,
+  );
+  return completeClientPayment(
+    pending.business,
+    pending.client,
+    pending.order.id,
+    "BALANCE",
+    nowIso,
+  );
+}
+
+test("paid renewal extends from the original end date and adds limited quota", () => {
+  const active = createActiveClientRental();
+  const target = active.business.rentals.find(
+    (item) => item.id === active.order.id,
+  );
   const originalEndsAt = target.endsAt;
   const originalQuota = target.totalUsageCount;
   const renewal = createRenewalOrder(
-    business,
-    createTelegramClientState(),
+    active.business,
+    active.client,
     target.id,
     30,
     "2026-07-30T08:25:40Z",
@@ -354,15 +457,13 @@ test("paid renewal extends from the original end date and adds limited quota", (
 });
 
 test("paid upgrade changes a limited rental to unlimited", () => {
-  const business = rechargeClientBalance(
-    createPrototypeState(),
-    500,
-    "2026-07-30T08:25:40Z",
+  const active = createActiveClientRental();
+  const target = active.business.rentals.find(
+    (item) => item.id === active.order.id,
   );
-  const target = business.rentals.find((item) => item.id === 101);
   const upgrade = createUpgradeOrder(
-    business,
-    createTelegramClientState(),
+    active.business,
+    active.client,
     target.id,
     "2026-07-30T08:25:40Z",
   );
