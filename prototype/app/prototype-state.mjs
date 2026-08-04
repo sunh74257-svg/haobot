@@ -2,6 +2,35 @@ import { createUserAccountFixtures } from "./user-account-state.mjs";
 
 const now = new Date("2026-07-30T08:25:40Z");
 
+const rechargeSettingsFixture = {
+  network: "TRC20",
+  receivingAddress: "TMockHaobotRechargeAddress888888",
+  minBaseAmount: 10,
+  maxBaseAmount: 10000,
+  expiryMinutes: 15,
+};
+
+const rechargeOrderFixtures = [
+  {
+    id: 1,
+    rechargeNo: "GYRECH202607290900000001",
+    userId: "TG88800001",
+    baseAmount: 200,
+    decimalSuffix: 0.01,
+    payableAmount: 200.01,
+    receivedAmount: 200.01,
+    status: "SUCCESS",
+    txHash: "0xmock-recharge-history-20001",
+    reviewReason: null,
+    createdAt: "2026-07-29T09:00:00Z",
+    expiresAt: "2026-07-29T09:15:00Z",
+    detectedAt: "2026-07-29T09:01:00Z",
+    confirmedAt: "2026-07-29T09:01:10Z",
+    cancelledAt: null,
+    reviewedAt: null,
+  },
+];
+
 const numberFixtures = [
   { id: 1, phoneNumber: "+888 0576 3924", countryCode: "+888", category: "HAS_FOUR", status: "RENTED", prices: { 30: 65, 60: 130, 90: 195 }, currentUser: "vast_0427", rentalId: 101, startedAt: "2026-07-18T03:20:00Z", endsAt: "2026-08-17T03:20:00Z", rentalCount: 8, revenue: 520, createdAt: "2026-05-12T02:00:00Z" },
   { id: 2, phoneNumber: "+888 0271 4935", countryCode: "+888", category: "HAS_FOUR", status: "LOCKED", prices: { 30: 65, 60: 130, 90: 195 }, currentUser: "telegram_8892", rentalId: 102, startedAt: null, endsAt: null, rentalCount: 2, revenue: 130, createdAt: "2026-06-03T05:10:00Z" },
@@ -69,6 +98,8 @@ export function createPrototypeState() {
         [],
     })),
     rentals,
+    rechargeSettings: rechargeSettingsFixture,
+    rechargeOrders: rechargeOrderFixtures,
     ...userAccountFixtures,
   });
 }

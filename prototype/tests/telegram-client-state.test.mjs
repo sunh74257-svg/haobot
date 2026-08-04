@@ -31,6 +31,7 @@ test("client state starts at home without a duplicate balance", () => {
   assert.equal(client.userId, CLIENT_USER_ID);
   assert.equal(client.numberPage, 1);
   assert.equal(client.recordPage, 1);
+  assert.equal(client.activeRechargeOrderId, null);
   assert.equal(client.rechargeReturnScene, "PERSONAL_CENTER");
   assert.deepEqual(client.usageRecords, []);
 });
@@ -76,6 +77,7 @@ test("persisted prototype state round-trips with a version", () => {
   );
 
   assert.equal(restored.client.userId, CLIENT_USER_ID);
+  assert.equal(JSON.parse(serializePrototype(business, client)).version, 3);
   assert.equal(restored.business.users.length, business.users.length);
   assert.equal(restored.business.numbers.length, business.numbers.length);
 });
@@ -95,11 +97,11 @@ test("malformed persisted state safely falls back to fresh data", () => {
   assert.notEqual(restored.business, fallbackBusiness);
 });
 
-test("version 2 persistence rejects empty collections with an empty client", () => {
+test("version 3 persistence rejects empty collections with an empty client", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
-  const emptyVersionTwo = JSON.stringify({
-    version: 2,
+  const emptyVersionThree = JSON.stringify({
+    version: 3,
     business: {
       numbers: [],
       packages: [],
@@ -113,7 +115,7 @@ test("version 2 persistence rejects empty collections with an empty client", () 
   });
 
   const restored = loadPersistedPrototype(
-    emptyVersionTwo,
+    emptyVersionThree,
     fallbackBusiness,
     fallbackClient,
   );
@@ -122,7 +124,7 @@ test("version 2 persistence rejects empty collections with an empty client", () 
   assert.deepEqual(restored.client, fallbackClient);
 });
 
-test("version 2 persistence requires the matching demo user and client identity", () => {
+test("version 3 persistence requires the matching demo user and client identity", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const persisted = JSON.parse(serializePrototype(
@@ -144,7 +146,7 @@ test("version 2 persistence requires the matching demo user and client identity"
   assert.deepEqual(restored.client, fallbackClient);
 });
 
-test("version 2 persistence rejects malformed collection rows", () => {
+test("version 3 persistence rejects malformed collection rows", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const collections = [
@@ -177,6 +179,130 @@ test("version 2 persistence rejects malformed collection rows", () => {
     );
     assert.deepEqual(restored.client, fallbackClient);
   }
+});
+
+test("version 3 persistence rejects invalid business and number timestamps", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const invalidNow = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
+  invalidNow.business.now = "not-a-date";
+  const missingNumberDate = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
+  delete missingNumberDate.business.numbers[0].createdAt;
+
+  assert.deepEqual(loadPersistedPrototype(JSON.stringify(invalidNow), fallbackBusiness, fallbackClient).business, fallbackBusiness);
+  assert.deepEqual(loadPersistedPrototype(JSON.stringify(missingNumberDate), fallbackBusiness, fallbackClient).business, fallbackBusiness);
+});
+
+test("version 3 persistence rejects malformed recharge settings and order rows", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const mutations = [
+    (persisted) => { persisted.business.rechargeSettings.expiryMinutes = 0; },
+    (persisted) => { persisted.business.rechargeSettings.network = ""; },
+    (persisted) => { persisted.business.rechargeOrders[0].payableAmount = "200.01"; },
+    (persisted) => { persisted.business.rechargeOrders[0].createdAt = "yesterday"; },
+    (persisted) => { persisted.business.rechargeOrders[0].detectedAt = "invalid"; },
+    (persisted) => { persisted.business.rechargeOrders[0].status = "UNKNOWN"; },
+  ];
+
+  for (const mutate of mutations) {
+    const persisted = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
+    mutate(persisted);
+    const restored = loadPersistedPrototype(
+      JSON.stringify(persisted),
+      fallbackBusiness,
+      fallbackClient,
+    );
+    assert.deepEqual(restored.business, fallbackBusiness);
+    assert.deepEqual(restored.client, fallbackClient);
+  }
+});
+
+test("version 3 persistence rejects invalid required row timestamps", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const collections = [
+    ["rentals", "createdAt"],
+    ["users", "registeredAt"],
+    ["rechargeRecords", "createdAt"],
+    ["accountTransactions", "createdAt"],
+    ["assetPurchaseRecords", "createdAt"],
+  ];
+
+  for (const [collection, timestampField] of collections) {
+    const persisted = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
+    if (persisted.business[collection].length === 0) {
+      if (collection === "rechargeRecords") {
+        persisted.business[collection] = [{
+          id: 1,
+          userId: CLIENT_USER_ID,
+          rechargeNo: "GYRECH202607300825400001",
+          amount: 100,
+          method: "MOCK",
+          status: "SUCCESS",
+          createdAt: "not-a-date",
+        }];
+      } else if (collection === "accountTransactions") {
+        persisted.business[collection] = [{
+          id: 1,
+          userId: CLIENT_USER_ID,
+          type: "RECHARGE",
+          amount: 100,
+          beforeBalance: 0,
+          afterBalance: 100,
+          reason: "模拟充值",
+          createdAt: "not-a-date",
+        }];
+      }
+    } else {
+      persisted.business[collection][0][timestampField] = "not-a-date";
+    }
+
+    const restored = loadPersistedPrototype(
+      JSON.stringify(persisted),
+      fallbackBusiness,
+      fallbackClient,
+    );
+    assert.deepEqual(restored.business, fallbackBusiness, collection);
+  }
+});
+
+test("version 3 persistence rejects scalar nested rental timestamp rows", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+
+  for (const [collection, malformedRow] of [
+    ["usageRecords", null],
+    ["actionRecords", 42],
+  ]) {
+    const persisted = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
+    persisted.business.rentals[0][collection] = [malformedRow];
+    const restored = loadPersistedPrototype(
+      JSON.stringify(persisted),
+      fallbackBusiness,
+      fallbackClient,
+    );
+    assert.deepEqual(restored.business, fallbackBusiness, collection);
+  }
+});
+
+test("version 3 persistence rejects a dangling active recharge order reference", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const valid = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
+  valid.client.activeRechargeOrderId = valid.business.rechargeOrders[0].id;
+  const dangling = structuredClone(valid);
+  dangling.client.activeRechargeOrderId = "missing-recharge-order";
+
+  assert.equal(
+    loadPersistedPrototype(JSON.stringify(valid), fallbackBusiness, fallbackClient)
+      .client.activeRechargeOrderId,
+    valid.business.rechargeOrders[0].id,
+  );
+  assert.deepEqual(
+    loadPersistedPrototype(JSON.stringify(dangling), fallbackBusiness, fallbackClient),
+    { business: fallbackBusiness, client: fallbackClient },
+  );
 });
 
 test("client number list is priority sorted and paged by five", () => {

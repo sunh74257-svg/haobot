@@ -1,0 +1,410 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { createPrototypeState } from "../app/prototype-state.mjs";
+import {
+  cancelRechargeOrder,
+  confirmRechargeOrder,
+  createRechargeOrder,
+  detectRechargeOrder,
+  expireRechargeOrders,
+  filterRechargeOrders,
+  getRechargeOrderMetrics,
+  markRechargeOrderReview,
+} from "../app/recharge-order-state.mjs";
+import {
+  CLIENT_USER_ID,
+  getUserById,
+  setUserFrozen,
+} from "../app/user-account-state.mjs";
+
+test("rejects invalid recharge base amounts without changing state", () => {
+  const invalidAmounts = [0, -1, 10.5, "100", Number.NaN, Infinity];
+
+  for (const amount of invalidAmounts) {
+    const state = createPrototypeState();
+    assert.throws(
+      () => createRechargeOrder(state, CLIENT_USER_ID, amount, state.now),
+      /充值金额无效/,
+      `should reject ${String(amount)}`,
+    );
+    assert.equal(state.rechargeOrders.length, 1);
+  }
+});
+
+test("allocates distinct suffixes for active orders with the same base amount", () => {
+  let state = createPrototypeState();
+  state = createRechargeOrder(state, CLIENT_USER_ID, 100, state.now).state;
+  const otherUserId = state.users.find((user) => user.userId !== CLIENT_USER_ID).userId;
+  const second = createRechargeOrder(state, otherUserId, 100, state.now);
+
+  assert.equal(second.order.baseAmount, 100);
+  assert.equal(second.order.decimalSuffix, 0.02);
+  assert.equal(second.order.payableAmount, 100.02);
+});
+
+test("returns the existing active order instead of creating a second one", () => {
+  const first = createRechargeOrder(createPrototypeState(), CLIENT_USER_ID, 50, "2026-07-30T08:25:40Z");
+  const second = createRechargeOrder(first.state, CLIENT_USER_ID, 100, "2026-07-30T08:26:40Z");
+
+  assert.equal(second.order.id, first.order.id);
+  assert.equal(second.created, false);
+  assert.equal(second.state.rechargeOrders.length, first.state.rechargeOrders.length);
+});
+
+test("expires only overdue pending recharge orders", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const state = structuredClone(created.state);
+  const order = state.rechargeOrders.find((item) => item.id === created.order.id);
+  order.expiresAt = "2026-07-30T08:26:40Z";
+
+  const beforeDeadline = expireRechargeOrders(state, "2026-07-30T08:26:39Z");
+  const afterDeadline = expireRechargeOrders(state, "2026-07-30T08:26:40Z");
+
+  assert.equal(
+    beforeDeadline.rechargeOrders.find((item) => item.id === order.id).status,
+    "PENDING",
+  );
+  assert.equal(
+    afterDeadline.rechargeOrders.find((item) => item.id === order.id).status,
+    "EXPIRED",
+  );
+  assert.equal(state.rechargeOrders.find((item) => item.id === order.id).status, "PENDING");
+});
+
+test("detects an exact payment for an active user without mutating the input", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    100.01,
+    "0xmock-recharge-10001",
+    "2026-07-30T08:26:00Z",
+  );
+  const order = detected.rechargeOrders.find((item) => item.id === created.order.id);
+
+  assert.equal(created.order.status, "PENDING");
+  assert.equal(order.status, "DETECTED");
+  assert.equal(order.receivedAmount, 100.01);
+  assert.equal(order.txHash, "0xmock-recharge-10001");
+  assert.equal(order.detectedAt, "2026-07-30T08:26:00Z");
+  assert.equal(getUserById(detected, CLIENT_USER_ID).balance, 0);
+});
+
+test("routes expired, frozen, and mismatched payments to review without credit", () => {
+  const cases = [
+    {
+      label: "expired",
+      prepare: (state) => state,
+      receivedAmount: 100.01,
+      detectedAt: "2026-07-30T08:40:40Z",
+    },
+    {
+      label: "frozen",
+      prepare: (state) => setUserFrozen(
+        state,
+        CLIENT_USER_ID,
+        true,
+        "2026-07-30T08:26:00Z",
+      ),
+      receivedAmount: 100.01,
+      detectedAt: "2026-07-30T08:26:10Z",
+    },
+    {
+      label: "mismatched",
+      prepare: (state) => state,
+      receivedAmount: 100,
+      detectedAt: "2026-07-30T08:26:10Z",
+    },
+  ];
+
+  for (const item of cases) {
+    const created = createRechargeOrder(
+      createPrototypeState(),
+      CLIENT_USER_ID,
+      100,
+      "2026-07-30T08:25:40Z",
+    );
+    const state = item.prepare(created.state);
+    const reviewed = detectRechargeOrder(
+      state,
+      created.order.id,
+      item.receivedAmount,
+      `0xmock-${item.label}`,
+      item.detectedAt,
+    );
+    const order = reviewed.rechargeOrders.find((row) => row.id === created.order.id);
+
+    assert.equal(order.status, "REVIEW", item.label);
+    assert.ok(order.reviewReason, item.label);
+    assert.equal(order.reviewedAt, item.detectedAt, item.label);
+    assert.equal(getUserById(reviewed, CLIENT_USER_ID).balance, 0, item.label);
+    assert.equal(reviewed.rechargeRecords.length, state.rechargeRecords.length, item.label);
+  }
+});
+
+test("rejects empty and duplicate transaction hashes", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+
+  assert.throws(
+    () => detectRechargeOrder(
+      created.state,
+      created.order.id,
+      100.01,
+      " ",
+      "2026-07-30T08:26:00Z",
+    ),
+    /交易哈希不能为空/,
+  );
+  assert.throws(
+    () => detectRechargeOrder(
+      created.state,
+      created.order.id,
+      100.01,
+      "0xmock-recharge-history-20001",
+      "2026-07-30T08:26:00Z",
+    ),
+    /交易哈希已存在/,
+  );
+
+  const firstUser = created.state.users.find(
+    (user) => user.userId !== CLIENT_USER_ID,
+  );
+  const first = createRechargeOrder(
+    created.state,
+    firstUser.userId,
+    200,
+    "2026-07-30T08:26:10Z",
+  );
+  const detected = detectRechargeOrder(
+    first.state,
+    first.order.id,
+    200.01,
+    "0xAbC123",
+    "2026-07-30T08:26:20Z",
+  );
+  const secondUser = detected.users.find(
+    (user) => ![CLIENT_USER_ID, firstUser.userId].includes(user.userId),
+  );
+  const second = createRechargeOrder(
+    detected,
+    secondUser.userId,
+    300,
+    "2026-07-30T08:26:30Z",
+  );
+
+  assert.throws(
+    () => detectRechargeOrder(
+      second.state,
+      second.order.id,
+      300.01,
+      "0xaBc123",
+      "2026-07-30T08:26:40Z",
+    ),
+    /交易哈希已存在/,
+  );
+});
+
+test("successful confirmation credits the complete unique amount exactly once", () => {
+  const created = createRechargeOrder(createPrototypeState(), CLIENT_USER_ID, 100, "2026-07-30T08:25:40Z");
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    "0xmock-recharge-10001",
+    "2026-07-30T08:26:00Z",
+  );
+  const first = confirmRechargeOrder(detected, created.order.id, "2026-07-30T08:26:10Z");
+  const second = confirmRechargeOrder(first, created.order.id, "2026-07-30T08:26:20Z");
+  const record = first.rechargeRecords.find(
+    (row) => row.referenceOrderId === created.order.id,
+  );
+  const transaction = first.accountTransactions.find(
+    (row) => row.referenceNo === created.order.rechargeNo,
+  );
+
+  assert.equal(getUserById(first, CLIENT_USER_ID).balance, 100.01);
+  assert.equal(getUserById(second, CLIENT_USER_ID).balance, 100.01);
+  assert.equal(second.rechargeRecords.filter((row) => row.referenceOrderId === created.order.id).length, 1);
+  assert.equal(second.accountTransactions.filter((row) => row.referenceNo === created.order.rechargeNo).length, 1);
+  assert.deepEqual(
+    {
+      amount: record.amount,
+      method: record.method,
+      rechargeNo: record.rechargeNo,
+      referenceOrderId: record.referenceOrderId,
+      txHash: record.txHash,
+    },
+    {
+      amount: 100.01,
+      method: "TRC20",
+      rechargeNo: created.order.rechargeNo,
+      referenceOrderId: created.order.id,
+      txHash: "0xmock-recharge-10001",
+    },
+  );
+  assert.equal(transaction.amount, 100.01);
+  assert.deepEqual(second, first);
+  assert.notEqual(second, first);
+});
+
+test("confirmation rejects orders that were not detected", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+
+  assert.throws(
+    () => confirmRechargeOrder(
+      created.state,
+      created.order.id,
+      "2026-07-30T08:26:10Z",
+    ),
+    /充值订单状态无效/,
+  );
+  assert.equal(getUserById(created.state, CLIENT_USER_ID).balance, 0);
+});
+
+test("cancels pending orders and supports explicit review reasons immutably", () => {
+  const users = createPrototypeState().users;
+  const cancelledCreated = createRechargeOrder(
+    createPrototypeState(),
+    users[1].userId,
+    50,
+    "2026-07-30T08:25:40Z",
+  );
+  const reviewedCreated = createRechargeOrder(
+    cancelledCreated.state,
+    users[2].userId,
+    60,
+    "2026-07-30T08:25:50Z",
+  );
+
+  const cancelled = cancelRechargeOrder(
+    reviewedCreated.state,
+    cancelledCreated.order.id,
+    "2026-07-30T08:26:00Z",
+  );
+  const reviewed = markRechargeOrderReview(
+    cancelled,
+    reviewedCreated.order.id,
+    "人工核验交易",
+    "2026-07-30T08:26:10Z",
+  );
+
+  assert.equal(
+    reviewed.rechargeOrders.find((row) => row.id === cancelledCreated.order.id).status,
+    "CANCELLED",
+  );
+  assert.equal(
+    reviewed.rechargeOrders.find((row) => row.id === cancelledCreated.order.id).cancelledAt,
+    "2026-07-30T08:26:00Z",
+  );
+  assert.equal(
+    reviewed.rechargeOrders.find((row) => row.id === reviewedCreated.order.id).status,
+    "REVIEW",
+  );
+  assert.equal(
+    reviewed.rechargeOrders.find((row) => row.id === reviewedCreated.order.id).reviewReason,
+    "人工核验交易",
+  );
+  assert.equal(
+    reviewedCreated.state.rechargeOrders.find((row) => row.id === cancelledCreated.order.id).status,
+    "PENDING",
+  );
+});
+
+test("derives recharge metrics and filters matching rows newest-first", () => {
+  const state = createPrototypeState();
+  const [firstUser, secondUser, thirdUser] = state.users.slice(1, 4);
+  const successful = createRechargeOrder(
+    state,
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detectedSuccess = detectRechargeOrder(
+    successful.state,
+    successful.order.id,
+    100.01,
+    "0xmetric-success",
+    "2026-07-30T08:26:00Z",
+  );
+  const confirmed = confirmRechargeOrder(
+    detectedSuccess,
+    successful.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+  const pending = createRechargeOrder(
+    confirmed,
+    firstUser.userId,
+    200,
+    "2026-07-30T08:27:00Z",
+  );
+  const detecting = createRechargeOrder(
+    pending.state,
+    secondUser.userId,
+    300,
+    "2026-07-30T08:28:00Z",
+  );
+  const detected = detectRechargeOrder(
+    detecting.state,
+    detecting.order.id,
+    300.01,
+    "0xmetric-detected",
+    "2026-07-30T08:28:10Z",
+  );
+  const reviewing = createRechargeOrder(
+    detected,
+    thirdUser.userId,
+    400,
+    "2026-07-30T08:29:00Z",
+  );
+  const finalState = detectRechargeOrder(
+    reviewing.state,
+    reviewing.order.id,
+    400,
+    "0xmetric-review",
+    "2026-07-30T08:29:10Z",
+  );
+
+  assert.deepEqual(
+    getRechargeOrderMetrics(finalState, "2026-07-30T12:00:00Z"),
+    {
+      pendingCount: 1,
+      confirmingCount: 1,
+      reviewCount: 1,
+      todayReceivedAmount: 100.01,
+    },
+  );
+  assert.deepEqual(
+    filterRechargeOrders(finalState, {
+      keyword: "0xmetric",
+      status: "REVIEW",
+    }).map((order) => order.id),
+    [reviewing.order.id],
+  );
+  assert.deepEqual(
+    filterRechargeOrders(finalState, { userId: firstUser.userId })
+      .map((order) => order.id),
+    [pending.order.id],
+  );
+});

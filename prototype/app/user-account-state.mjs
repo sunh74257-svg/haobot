@@ -213,7 +213,41 @@ export function adjustUserBalance(state, userId, input) {
 
 export function rechargeUserBalance(state, userId, input) {
   const amount = requirePositiveAmount(input.amount);
-  if (input.method !== "MOCK") throw new Error("充值方式无效");
+  if (!["MOCK", "TRC20"].includes(input.method)) {
+    throw new Error("充值方式无效");
+  }
+
+  let rechargeNo;
+  let referenceOrderId;
+  let txHash;
+  if (input.method === "TRC20") {
+    rechargeNo = (input.rechargeNo ?? "").trim();
+    referenceOrderId = input.referenceOrderId;
+    txHash = (input.txHash ?? "").trim().toLocaleLowerCase();
+    if (!rechargeNo || referenceOrderId === null || referenceOrderId === undefined || !txHash) {
+      throw new Error("TRC20充值信息不完整");
+    }
+    const existing = state.rechargeRecords.find(
+      (record) => record.referenceOrderId === referenceOrderId,
+    );
+    if (existing) {
+      if (
+        existing.userId !== userId ||
+        existing.amount !== amount ||
+        existing.method !== "TRC20" ||
+        existing.rechargeNo !== rechargeNo ||
+        existing.txHash.toLocaleLowerCase() !== txHash
+      ) {
+        throw new Error("充值订单已存在且信息不匹配");
+      }
+      return structuredClone(state);
+    }
+    if (state.rechargeRecords.some(
+      (record) => record.txHash?.toLocaleLowerCase() === txHash,
+    )) {
+      throw new Error("交易哈希已存在");
+    }
+  }
 
   const next = structuredClone(state);
   const user = requireUser(next, userId);
@@ -221,9 +255,9 @@ export function rechargeUserBalance(state, userId, input) {
   const id =
     Math.max(0, ...next.rechargeRecords.map((item) => Number(item.id) || 0)) +
     1;
-  const rechargeNo =
+  rechargeNo ??=
     `GYRECH${compactUtc(input.nowIso)}${String(id).padStart(4, "0")}`;
-  next.rechargeRecords.push({
+  const record = {
     id,
     userId,
     rechargeNo,
@@ -231,11 +265,16 @@ export function rechargeUserBalance(state, userId, input) {
     method: input.method,
     status: "SUCCESS",
     createdAt: input.nowIso,
-  });
+  };
+  if (input.method === "TRC20") {
+    record.referenceOrderId = referenceOrderId;
+    record.txHash = txHash;
+  }
+  next.rechargeRecords.push(record);
   appendTransaction(next, user, {
     type: "RECHARGE",
     amount,
-    reason: "模拟充值",
+    reason: input.method === "MOCK" ? "模拟充值" : "TRC20充值",
     operator: "Telegram Bot",
     referenceNo: rechargeNo,
     createdAt: input.nowIso,

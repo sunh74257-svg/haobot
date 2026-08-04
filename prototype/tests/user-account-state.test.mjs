@@ -196,6 +196,48 @@ test("recharge creates a success record and matching income transaction", () => 
   assert.equal(result.accountTransactions.at(-1).amount, 100);
 });
 
+test("TRC20 recharge stores order references and remains idempotent", () => {
+  const state = createPrototypeState();
+  const input = {
+    amount: 100.01,
+    method: "TRC20",
+    rechargeNo: "GYRECH202607300825400002",
+    referenceOrderId: 2,
+    txHash: "0xmock-direct-trc20",
+    nowIso: "2026-07-30T08:26:10Z",
+  };
+
+  const first = rechargeUserBalance(state, CLIENT_USER_ID, input);
+  const second = rechargeUserBalance(first, CLIENT_USER_ID, input);
+
+  assert.throws(
+    () => rechargeUserBalance(first, CLIENT_USER_ID, {
+      ...input,
+      amount: 100.02,
+      txHash: "0xmock-conflicting-retry",
+    }),
+    /充值订单已存在且信息不匹配/,
+  );
+
+  assert.equal(getUserById(first, CLIENT_USER_ID).balance, 100.01);
+  assert.equal(getUserById(second, CLIENT_USER_ID).balance, 100.01);
+  assert.equal(second.rechargeRecords.length, 1);
+  assert.deepEqual(
+    {
+      rechargeNo: second.rechargeRecords[0].rechargeNo,
+      referenceOrderId: second.rechargeRecords[0].referenceOrderId,
+      txHash: second.rechargeRecords[0].txHash,
+      referenceNo: second.accountTransactions[0].referenceNo,
+    },
+    {
+      rechargeNo: input.rechargeNo,
+      referenceOrderId: input.referenceOrderId,
+      txHash: input.txHash,
+      referenceNo: input.rechargeNo,
+    },
+  );
+});
+
 test("balance payment decreases balance and creates a signed payment transaction", () => {
   const funded = rechargeUserBalance(createPrototypeState(), CLIENT_USER_ID, {
     amount: 100,

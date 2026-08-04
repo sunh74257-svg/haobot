@@ -6,7 +6,7 @@ import {
 } from "./user-account-state.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
-export const TELEGRAM_STATE_VERSION = 2;
+export const TELEGRAM_STATE_VERSION = 3;
 
 export function createTelegramClientState() {
   return {
@@ -19,6 +19,7 @@ export function createTelegramClientState() {
     selectedPackageId: null,
     activeOrderId: null,
     activeRentalId: null,
+    activeRechargeOrderId: null,
     appliedCoupon: null,
     rechargeReturnScene: "PERSONAL_CENTER",
     messages: [],
@@ -72,6 +73,14 @@ function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+function isTimestamp(value) {
+  return isNonEmptyString(value) && Number.isFinite(Date.parse(value));
+}
+
+function isNullableTimestamp(value) {
+  return value === null || isTimestamp(value);
+}
+
 function isId(value) {
   return (typeof value === "number" && Number.isFinite(value)) ||
     isNonEmptyString(value);
@@ -91,7 +100,10 @@ function isNumberRow(row) {
     isNonEmptyString(row.phoneNumber) &&
     isNonEmptyString(row.status) &&
     isRecord(row.prices) &&
-    [30, 60, 90].every((days) => isFiniteNumber(row.prices[days]));
+    [30, 60, 90].every((days) => isFiniteNumber(row.prices[days])) &&
+    isTimestamp(row.createdAt) &&
+    isNullableTimestamp(row.startedAt) &&
+    isNullableTimestamp(row.endsAt);
 }
 
 function isPackageRow(row) {
@@ -113,7 +125,17 @@ function isRentalRow(row) {
     isId(row.numberId) &&
     isFiniteNumber(row.payableAmount) &&
     Array.isArray(row.usageRecords) &&
-    Array.isArray(row.actionRecords);
+    Array.isArray(row.actionRecords) &&
+    isTimestamp(row.createdAt) &&
+    isNullableTimestamp(row.expiresAt) &&
+    isNullableTimestamp(row.startedAt) &&
+    isNullableTimestamp(row.endsAt) &&
+    row.usageRecords.every(
+      (record) => isRecord(record) && isTimestamp(record.receivedAt),
+    ) &&
+    row.actionRecords.every(
+      (record) => isRecord(record) && isTimestamp(record.createdAt),
+    );
 }
 
 function isUserRow(row) {
@@ -123,8 +145,9 @@ function isUserRow(row) {
     isFiniteNumber(row.balance) &&
     row.balance >= 0 &&
     ["ACTIVE", "FROZEN"].includes(row.status) &&
-    isNonEmptyString(row.registeredAt) &&
-    isNonEmptyString(row.lastActiveAt);
+    isTimestamp(row.registeredAt) &&
+    isTimestamp(row.lastActiveAt) &&
+    (row.statusUpdatedAt === undefined || isTimestamp(row.statusUpdatedAt));
 }
 
 function isRechargeRow(row) {
@@ -134,9 +157,16 @@ function isRechargeRow(row) {
     isNonEmptyString(row.rechargeNo) &&
     isFiniteNumber(row.amount) &&
     row.amount > 0 &&
-    isNonEmptyString(row.method) &&
-    isNonEmptyString(row.status) &&
-    isNonEmptyString(row.createdAt);
+    ["MOCK", "TRC20"].includes(row.method) &&
+    row.status === "SUCCESS" &&
+    isTimestamp(row.createdAt) &&
+    (
+      row.method === "MOCK" ||
+      (
+        isId(row.referenceOrderId) &&
+        isNonEmptyString(row.txHash)
+      )
+    );
 }
 
 function isTransactionRow(row) {
@@ -150,7 +180,7 @@ function isTransactionRow(row) {
     isFiniteNumber(row.afterBalance) &&
     row.afterBalance >= 0 &&
     isNonEmptyString(row.reason) &&
-    isNonEmptyString(row.createdAt);
+    isTimestamp(row.createdAt);
 }
 
 function isAssetPurchaseRow(row) {
@@ -163,11 +193,58 @@ function isAssetPurchaseRow(row) {
     isFiniteNumber(row.amount) &&
     row.amount >= 0 &&
     isNonEmptyString(row.status) &&
-    isNonEmptyString(row.createdAt);
+    isTimestamp(row.createdAt);
+}
+
+function isRechargeSettings(settings) {
+  return isRecord(settings) &&
+    settings.network === "TRC20" &&
+    isNonEmptyString(settings.receivingAddress) &&
+    Number.isInteger(settings.minBaseAmount) &&
+    settings.minBaseAmount > 0 &&
+    Number.isInteger(settings.maxBaseAmount) &&
+    settings.maxBaseAmount >= settings.minBaseAmount &&
+    Number.isInteger(settings.expiryMinutes) &&
+    settings.expiryMinutes > 0;
+}
+
+function isRechargeOrderRow(row) {
+  return isRecord(row) &&
+    isId(row.id) &&
+    isNonEmptyString(row.rechargeNo) &&
+    isNonEmptyString(row.userId) &&
+    Number.isInteger(row.baseAmount) &&
+    row.baseAmount > 0 &&
+    isFiniteNumber(row.decimalSuffix) &&
+    row.decimalSuffix >= 0.01 &&
+    row.decimalSuffix <= 0.99 &&
+    isFiniteNumber(row.payableAmount) &&
+    row.payableAmount ===
+      Math.round((row.baseAmount + row.decimalSuffix) * 100) / 100 &&
+    (row.receivedAmount === null || (
+      isFiniteNumber(row.receivedAmount) && row.receivedAmount > 0
+    )) &&
+    [
+      "PENDING",
+      "DETECTED",
+      "CONFIRMING",
+      "SUCCESS",
+      "REVIEW",
+      "EXPIRED",
+      "CANCELLED",
+    ].includes(row.status) &&
+    (row.txHash === null || isNonEmptyString(row.txHash)) &&
+    (row.reviewReason === null || isNonEmptyString(row.reviewReason)) &&
+    isTimestamp(row.createdAt) &&
+    isTimestamp(row.expiresAt) &&
+    isNullableTimestamp(row.detectedAt) &&
+    isNullableTimestamp(row.confirmedAt) &&
+    isNullableTimestamp(row.cancelledAt) &&
+    isNullableTimestamp(row.reviewedAt);
 }
 
 function isValidBusinessState(business) {
-  if (!isRecord(business) || !isNonEmptyString(business.now)) return false;
+  if (!isRecord(business) || !isTimestamp(business.now)) return false;
   if (!everyRow(business.numbers, isNumberRow)) return false;
   if (!everyRow(business.packages, isPackageRow)) return false;
   if (!everyRow(business.rentals, isRentalRow)) return false;
@@ -175,6 +252,8 @@ function isValidBusinessState(business) {
   if (!everyRow(business.rechargeRecords, isRechargeRow)) return false;
   if (!everyRow(business.accountTransactions, isTransactionRow)) return false;
   if (!everyRow(business.assetPurchaseRecords, isAssetPurchaseRow)) return false;
+  if (!isRechargeSettings(business.rechargeSettings)) return false;
+  if (!everyRow(business.rechargeOrders, isRechargeOrderRow)) return false;
 
   const userIds = new Set(business.users.map((user) => user.userId));
   const demoUser = business.users.find((user) => user.userId === CLIENT_USER_ID);
@@ -184,10 +263,11 @@ function isValidBusinessState(business) {
     ...business.rechargeRecords,
     ...business.accountTransactions,
     ...business.assetPurchaseRecords,
+    ...business.rechargeOrders,
   ].every((row) => userIds.has(row.userId));
 }
 
-function isValidClientState(client) {
+function isValidClientState(client, business) {
   return isRecord(client) &&
     isNonEmptyString(client.scene) &&
     client.userId === CLIENT_USER_ID &&
@@ -198,6 +278,13 @@ function isValidClientState(client) {
     isNullableId(client.selectedPackageId) &&
     isNullableId(client.activeOrderId) &&
     isNullableId(client.activeRentalId) &&
+    isNullableId(client.activeRechargeOrderId) &&
+    (
+      client.activeRechargeOrderId === null ||
+      business.rechargeOrders.some(
+        (order) => order.id === client.activeRechargeOrderId,
+      )
+    ) &&
     (client.appliedCoupon === null || isNonEmptyString(client.appliedCoupon)) &&
     ["PERSONAL_CENTER", "ORDER_PENDING"].includes(client.rechargeReturnScene) &&
     Array.isArray(client.messages) &&
@@ -214,7 +301,7 @@ export function loadPersistedPrototype(
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||
       !isValidBusinessState(parsed.business) ||
-      !isValidClientState(parsed.client)
+      !isValidClientState(parsed.client, parsed.business)
     ) {
       throw new Error("incompatible state");
     }
