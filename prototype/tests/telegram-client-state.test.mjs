@@ -32,7 +32,29 @@ import {
   receiveMockCode,
   settleClientRechargeOrder,
   serializePrototype,
+  TELEGRAM_STATE_VERSION,
 } from "../app/telegram-client-state.mjs";
+
+function createActualBaseVersionThreePayload() {
+  // This removes exactly the fields absent from commit 513f7a4's v3 serializer.
+  const payload = JSON.parse(serializePrototype(
+    createPrototypeState(),
+    createTelegramClientState(),
+  ));
+  payload.version = 3;
+  payload.business.rechargeSettings.network = "TRC20";
+  delete payload.business.rechargeSettings.decimalPrecision;
+  delete payload.business.rechargeSettings.requiredConfirmations;
+  delete payload.business.rechargeSettings.autoCredit;
+  for (const order of payload.business.rechargeOrders) {
+    delete order.userName;
+    delete order.network;
+    delete order.address;
+    delete order.requiredConfirmations;
+    delete order.confirmations;
+  }
+  return payload;
+}
 
 function assertVersionThreeMutationRejected(mutate, label) {
   const fallbackBusiness = createPrototypeState();
@@ -51,10 +73,100 @@ function assertVersionThreeMutationRejected(mutate, label) {
   assert.deepEqual(restored.client, fallbackClient, label);
 }
 
+test("migrates an actual base-version v3 payload to v4 without losing state", () => {
+  const payload = createActualBaseVersionThreePayload();
+  payload.business.rechargeSettings.receivingAddress = "TLegacySharedAddress";
+  payload.business.rechargeSettings.minBaseAmount = 20;
+  payload.business.rechargeSettings.maxBaseAmount = 8000;
+  payload.business.rechargeSettings.expiryMinutes = 30;
+  payload.client.activeOrderId = payload.business.rentals[0].id;
+  payload.client.activeRentalId = payload.business.rentals[0].id;
+  payload.client.activeRechargeOrderId = payload.business.rechargeOrders[0].id;
+  const legacyCollections = structuredClone({
+    users: payload.business.users,
+    rentals: payload.business.rentals,
+    rechargeRecords: payload.business.rechargeRecords,
+    accountTransactions: payload.business.accountTransactions,
+    assetPurchaseRecords: payload.business.assetPurchaseRecords,
+  });
+  const legacyClient = structuredClone(payload.client);
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(payload),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+
+  assert.equal(TELEGRAM_STATE_VERSION, 4);
+  assert.deepEqual({
+    users: restored.business.users,
+    rentals: restored.business.rentals,
+    rechargeRecords: restored.business.rechargeRecords,
+    accountTransactions: restored.business.accountTransactions,
+    assetPurchaseRecords: restored.business.assetPurchaseRecords,
+  }, legacyCollections);
+  assert.deepEqual(restored.client, legacyClient);
+  assert.deepEqual(restored.business.rechargeSettings, {
+    network: "USDT-TRC20",
+    receivingAddress: "TLegacySharedAddress",
+    minBaseAmount: 20,
+    maxBaseAmount: 8000,
+    expiryMinutes: 30,
+    decimalPrecision: 2,
+    requiredConfirmations: 12,
+    autoCredit: true,
+  });
+  assert.deepEqual(
+    restored.business.rechargeOrders.map((order) => ({
+      userName: order.userName,
+      network: order.network,
+      address: order.address,
+      requiredConfirmations: order.requiredConfirmations,
+      confirmations: order.confirmations,
+    })),
+    [{
+      userName: "vast_0427",
+      network: "USDT-TRC20",
+      address: "TLegacySharedAddress",
+      requiredConfirmations: 12,
+      confirmations: 12,
+    }],
+  );
+  assert.deepEqual(
+    restored.business.rechargeOrders.map((order) => {
+      const legacyOrder = structuredClone(order);
+      delete legacyOrder.userName;
+      delete legacyOrder.network;
+      delete legacyOrder.address;
+      delete legacyOrder.requiredConfirmations;
+      delete legacyOrder.confirmations;
+      return legacyOrder;
+    }),
+    payload.business.rechargeOrders,
+  );
+});
+
+test("rejects malformed base-version v3 payloads instead of blessing them during migration", () => {
+  const payload = createActualBaseVersionThreePayload();
+  payload.business.rechargeSettings.expiryMinutes = 0;
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(payload),
+    fallbackBusiness,
+    fallbackClient,
+  );
+
+  assert.deepEqual(restored.business, fallbackBusiness);
+  assert.deepEqual(restored.client, fallbackClient);
+});
+
 function pendingRechargeOrder(template, overrides) {
   return {
     ...template,
     status: "PENDING",
+    confirmations: 0,
     receivedAmount: null,
     txHash: null,
     reviewReason: null,
@@ -70,6 +182,7 @@ function reviewRechargeOrder(template, overrides) {
   return {
     ...template,
     status: "REVIEW",
+    confirmations: 1,
     receivedAmount: 50,
     txHash: "0xreview-default",
     reviewReason: "人工复核",
@@ -85,6 +198,7 @@ function detectedRechargeOrder(template, overrides) {
   return {
     ...pendingRechargeOrder(template, overrides),
     status: overrides.status ?? "DETECTED",
+    confirmations: 1,
     receivedAmount: overrides.payableAmount,
     txHash: overrides.txHash ?? "0xdetected-default",
     detectedAt: "2026-07-30T08:26:00Z",
@@ -249,7 +363,7 @@ test("persisted prototype state round-trips with a version", () => {
   );
 
   assert.equal(restored.client.userId, CLIENT_USER_ID);
-  assert.equal(JSON.parse(serializePrototype(business, client)).version, 3);
+  assert.equal(JSON.parse(serializePrototype(business, client)).version, 4);
   assert.equal(restored.business.users.length, business.users.length);
   assert.equal(restored.business.numbers.length, business.numbers.length);
 });

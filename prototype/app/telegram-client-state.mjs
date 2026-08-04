@@ -13,7 +13,9 @@ import {
 } from "./user-account-state.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
-export const TELEGRAM_STATE_VERSION = 3;
+export const TELEGRAM_STATE_VERSION = 4;
+const PREVIOUS_TELEGRAM_STATE_VERSION = 3;
+const DEFAULT_REQUIRED_CONFIRMATIONS = 12;
 
 export function createTelegramClientState() {
   return {
@@ -258,9 +260,12 @@ function isRechargeOrderRow(row) {
     isNonEmptyString(row.userName) &&
     row.network === "USDT-TRC20" &&
     isNonEmptyString(row.address) &&
+    Number.isInteger(row.requiredConfirmations) &&
+    row.requiredConfirmations >= 1 &&
+    row.requiredConfirmations <= 100 &&
     Number.isInteger(row.confirmations) &&
-    row.confirmations >= 1 &&
-    row.confirmations <= 100 &&
+    row.confirmations >= 0 &&
+    row.confirmations <= row.requiredConfirmations &&
     Number.isInteger(row.baseAmount) &&
     row.baseAmount > 0 &&
     isFiniteNumber(row.decimalSuffix) &&
@@ -341,13 +346,16 @@ function hasExactDetectedPayment(row) {
 
 function isRechargeOrderStatusMatrixValid(row) {
   if (row.status === "PENDING") {
-    return hasEmptyDetectionFields(row) && hasNoTerminalFields(row);
+    return row.confirmations === 0 &&
+      hasEmptyDetectionFields(row) && hasNoTerminalFields(row);
   }
   if (["DETECTED", "CONFIRMING"].includes(row.status)) {
-    return hasExactDetectedPayment(row) && hasNoTerminalFields(row);
+    return row.confirmations >= 1 &&
+      hasExactDetectedPayment(row) && hasNoTerminalFields(row);
   }
   if (row.status === "SUCCESS") {
-    return hasExactDetectedPayment(row) &&
+    return row.confirmations === row.requiredConfirmations &&
+      hasExactDetectedPayment(row) &&
       isTimestamp(row.confirmedAt) &&
       row.cancelledAt === null &&
       row.reviewReason === null &&
@@ -365,7 +373,11 @@ function isRechargeOrderStatusMatrixValid(row) {
     const preservesSuccessfulAudit =
       row.reviewKind === RECHARGE_EFFECTS_REVIEW_KIND &&
       row.previousStatus === "SUCCESS";
-    return (hasNoDetection || hasCompleteDetection) &&
+    const hasValidConfirmationEvidence = hasNoDetection
+      ? row.confirmations === 0
+      : row.confirmations >= 1;
+    return hasValidConfirmationEvidence &&
+      (hasNoDetection || hasCompleteDetection) &&
       isNonEmptyString(row.reviewReason) &&
       isTimestamp(row.reviewedAt) &&
       (
@@ -376,10 +388,12 @@ function isRechargeOrderStatusMatrixValid(row) {
       row.cancelledAt === null;
   }
   if (row.status === "EXPIRED") {
-    return hasEmptyDetectionFields(row) && hasNoTerminalFields(row);
+    return row.confirmations === 0 &&
+      hasEmptyDetectionFields(row) && hasNoTerminalFields(row);
   }
   if (row.status === "CANCELLED") {
-    return hasEmptyDetectionFields(row) &&
+    return row.confirmations === 0 &&
+      hasEmptyDetectionFields(row) &&
       isTimestamp(row.cancelledAt) &&
       row.confirmedAt === null &&
       row.reviewReason === null &&
@@ -687,13 +701,87 @@ function isValidClientState(client, business) {
     Array.isArray(client.usageRecords);
 }
 
+function migrateVersionThree(parsed) {
+  const business = parsed?.business;
+  const settings = business?.rechargeSettings;
+  if (
+    !isRecord(parsed) ||
+    parsed.version !== PREVIOUS_TELEGRAM_STATE_VERSION ||
+    !isRecord(business) ||
+    !isRecord(settings) ||
+    settings.network !== "TRC20" ||
+    !isNonEmptyString(settings.receivingAddress) ||
+    !Number.isInteger(settings.minBaseAmount) ||
+    settings.minBaseAmount <= 0 ||
+    !Number.isInteger(settings.maxBaseAmount) ||
+    settings.maxBaseAmount < settings.minBaseAmount ||
+    !Number.isInteger(settings.expiryMinutes) ||
+    settings.expiryMinutes <= 0 ||
+    settings.decimalPrecision !== undefined ||
+    settings.requiredConfirmations !== undefined ||
+    settings.autoCredit !== undefined ||
+    !Array.isArray(business.rechargeOrders) ||
+    !Array.isArray(business.users)
+  ) {
+    throw new Error("invalid version 3 state");
+  }
+
+  const migrated = structuredClone(parsed);
+  migrated.version = TELEGRAM_STATE_VERSION;
+  migrated.business.rechargeSettings = {
+    ...migrated.business.rechargeSettings,
+    network: "USDT-TRC20",
+    decimalPrecision: 2,
+    requiredConfirmations: DEFAULT_REQUIRED_CONFIRMATIONS,
+    autoCredit: true,
+  };
+  migrated.business.rechargeOrders = migrated.business.rechargeOrders.map(
+    (order) => {
+      if (
+        !isRecord(order) ||
+        order.userName !== undefined ||
+        order.network !== undefined ||
+        order.address !== undefined ||
+        order.requiredConfirmations !== undefined ||
+        order.confirmations !== undefined
+      ) {
+        throw new Error("invalid version 3 recharge order");
+      }
+      const user = migrated.business.users.find(
+        (item) => item.userId === order.userId,
+      );
+      if (!user || !isNonEmptyString(user.userName)) {
+        throw new Error("missing version 3 recharge user");
+      }
+      const hasDetection = order.detectedAt !== null;
+      const confirmations = order.status === "SUCCESS"
+        ? DEFAULT_REQUIRED_CONFIRMATIONS
+        : hasDetection
+          ? 1
+          : 0;
+      return {
+        ...order,
+        userName: user.userName,
+        network: "USDT-TRC20",
+        address: settings.receivingAddress,
+        requiredConfirmations: DEFAULT_REQUIRED_CONFIRMATIONS,
+        confirmations,
+      };
+    },
+  );
+  return migrated;
+}
+
 export function loadPersistedPrototype(
   storageValue,
   fallbackBusinessState,
   fallbackClientState,
 ) {
   try {
-    const parsed = JSON.parse(storageValue ?? "");
+    const stored = JSON.parse(storageValue ?? "");
+    const parsed = stored.version === PREVIOUS_TELEGRAM_STATE_VERSION
+      ? migrateVersionThree(stored)
+      : stored;
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||
       !isValidBusinessState(parsed.business) ||

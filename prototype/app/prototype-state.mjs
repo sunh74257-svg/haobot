@@ -22,6 +22,7 @@ const rechargeOrderFixtures = [
     userName: "vast_0427",
     network: "USDT-TRC20",
     address: "TMockHaobotRechargeAddress888888",
+    requiredConfirmations: 12,
     confirmations: 12,
     baseAmount: 200,
     decimalSuffix: 0.01,

@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, CircleDollarSign, Clock3, LoaderCircle, Search, X } from "lucide-react";
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import { Pagination } from "./admin-ui";
 import { createPrototypeState, formatDateTime, paginateRows } from "./prototype-state.mjs";
@@ -33,6 +33,29 @@ type RechargeSettingsDraft = {
   autoCredit: boolean;
 };
 
+type ConfirmationRequest = {
+  token: number;
+  orderId: string | number;
+};
+
+function getConfirmationResult(
+  state: BusinessState,
+  orderId: string | number,
+  nowIso: string,
+) {
+  try {
+    return {
+      state: confirmRechargeOrder(state, orderId, nowIso) as BusinessState,
+      error: null,
+    };
+  } catch (error: unknown) {
+    return {
+      state,
+      error: error instanceof Error ? error.message : "确认到账失败",
+    };
+  }
+}
+
 const money = (value: number | null) =>
   value == null ? "—" : `${value.toFixed(2)} U`;
 
@@ -59,6 +82,10 @@ export function RechargeOrdersPanel({ state, setState, setToast, nowIso, onOpenU
   const [reviewReason, setReviewReason] = useState("");
   const [reviewError, setReviewError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [confirmationRequest, setConfirmationRequest] = useState<ConfirmationRequest | null>(null);
+  const nextConfirmationToken = useRef(0);
+  const appliedConfirmationToken = useRef<number | null>(null);
+  const handledConfirmationToken = useRef<number | null>(null);
   const metrics = getRechargeOrderMetrics(state, nowIso);
   const filteredRows = filterRechargeOrders(state, filters) as RechargeOrder[];
   const pageData = paginateRows(filteredRows, page, pageSize) as {
@@ -73,6 +100,42 @@ export function RechargeOrdersPanel({ state, setState, setToast, nowIso, onOpenU
     ["人工复核", metrics.reviewCount, AlertTriangle, "red"],
     ["今日到账", money(metrics.todayReceivedAmount), CircleDollarSign, "green"],
   ] as const;
+
+  useEffect(() => {
+    if (
+      !confirmationRequest ||
+      appliedConfirmationToken.current === confirmationRequest.token
+    ) {
+      return;
+    }
+    appliedConfirmationToken.current = confirmationRequest.token;
+    setState((current) => getConfirmationResult(
+      current,
+      confirmationRequest.orderId,
+      nowIso,
+    ).state);
+  }, [confirmationRequest, nowIso, setState]);
+
+  useEffect(() => {
+    if (
+      !confirmationRequest ||
+      appliedConfirmationToken.current !== confirmationRequest.token ||
+      handledConfirmationToken.current === confirmationRequest.token
+    ) {
+      return;
+    }
+    const order = state.rechargeOrders.find(
+      (item) => item.id === confirmationRequest.orderId,
+    );
+    if (order?.status === "SUCCESS" || order?.status === "REVIEW") {
+      handledConfirmationToken.current = confirmationRequest.token;
+      setToast(
+        order.status === "SUCCESS"
+          ? "充值订单已确认到账"
+          : "充值订单已转人工复核",
+      );
+    }
+  }, [confirmationRequest, setToast, state]);
 
   return (
     <>
@@ -167,20 +230,15 @@ export function RechargeOrdersPanel({ state, setState, setToast, nowIso, onOpenU
                         disabled={!['DETECTED', 'CONFIRMING'].includes(order.status)}
                         onClick={() => {
                           setActionError("");
-                          setState((current) => {
-                            try {
-                              const next = confirmRechargeOrder(current, order.id, nowIso) as BusinessState;
-                              const result = next.rechargeOrders.find((item) => item.id === order.id);
-                              setToast(
-                                result?.status === "SUCCESS"
-                                  ? "充值订单已确认到账"
-                                  : "充值订单已转人工复核",
-                              );
-                              return next;
-                            } catch (error: unknown) {
-                              setActionError(error instanceof Error ? error.message : "确认到账失败");
-                              return current;
-                            }
+                          const preview = getConfirmationResult(state, order.id, nowIso);
+                          if (preview.error) {
+                            setActionError(preview.error);
+                            return;
+                          }
+                          nextConfirmationToken.current += 1;
+                          setConfirmationRequest({
+                            token: nextConfirmationToken.current,
+                            orderId: order.id,
                           });
                         }}
                       >确认到账</button>

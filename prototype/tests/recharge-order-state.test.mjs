@@ -95,17 +95,53 @@ test("snapshots payment instructions and user evidence for each new order", () =
       address: first.order.address,
       network: first.order.network,
       userName: first.order.userName,
+      requiredConfirmations: first.order.requiredConfirmations,
       confirmations: first.order.confirmations,
     },
     {
       address: "TOldRechargeAddress",
       network: "USDT-TRC20",
       userName: "telegram_demo",
-      confirmations: 12,
+      requiredConfirmations: 12,
+      confirmations: 0,
     },
   );
   assert.equal(second.order.address, "TNewRechargeAddress");
-  assert.equal(second.order.confirmations, 19);
+  assert.equal(second.order.requiredConfirmations, 19);
+  assert.equal(second.order.confirmations, 0);
+});
+
+test("advances actual confirmations independently from the snapshotted threshold", () => {
+  const state = createPrototypeState();
+  state.rechargeSettings.requiredConfirmations = 19;
+  const created = createRechargeOrder(
+    state,
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    "0xconfirmation-progress",
+    "2026-07-30T08:26:00Z",
+  );
+  const confirmed = confirmRechargeOrder(
+    detected,
+    created.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+
+  assert.deepEqual(
+    [created.order, detected.rechargeOrders.at(-1), confirmed.rechargeOrders.at(-1)]
+      .map((order) => [order.status, order.requiredConfirmations, order.confirmations]),
+    [
+      ["PENDING", 19, 0],
+      ["DETECTED", 19, 1],
+      ["SUCCESS", 19, 19],
+    ],
+  );
 });
 
 test("creating after expiry releases the user's active order and decimal suffix", () => {
@@ -469,6 +505,48 @@ test("confirmation after account freeze enters review instead of escaping", () =
   assert.equal(order.status, "REVIEW");
   assert.match(order.reviewReason, /账户已冻结/);
   assert.equal(getUserById(reviewed, CLIENT_USER_ID).balance, 0);
+});
+
+test("successful confirmation stays deeply idempotent after the user is frozen", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    "0xsuccess-before-freeze",
+    "2026-07-30T08:26:00Z",
+  );
+  const successful = confirmRechargeOrder(
+    detected,
+    created.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+  const frozen = setUserFrozen(
+    successful,
+    CLIENT_USER_ID,
+    true,
+    "2026-07-30T08:26:15Z",
+  );
+  const replayed = confirmRechargeOrder(
+    frozen,
+    created.order.id,
+    "2026-07-30T08:26:20Z",
+  );
+
+  assert.deepEqual(replayed, frozen);
+  assert.notEqual(replayed, frozen);
+  assert.equal(getUserById(replayed, CLIENT_USER_ID).balance, 100.01);
+  assert.equal(replayed.rechargeRecords.filter(
+    (row) => row.referenceOrderId === created.order.id,
+  ).length, 1);
+  assert.equal(replayed.accountTransactions.filter(
+    (row) => row.referenceNo === created.order.rechargeNo,
+  ).length, 1);
 });
 
 test("100.01U recharge stays consistent from creation through backend confirmation", () => {

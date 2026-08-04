@@ -112,6 +112,56 @@ test("confirming a detected order through the rendered backend credits it once",
   assert.equal(latestState.rechargeRecords.filter((row: { referenceOrderId?: string | number }) => row.referenceOrderId === created.order.id).length, 1);
 });
 
+test("StrictMode confirmation emits one feedback event without updater warnings", async () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    "0xstrict-confirmation",
+    "2026-07-30T08:26:00Z",
+  );
+  const toasts: string[] = [];
+  const warnings: string[] = [];
+  const originalError = console.error;
+  let latestState = detected;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <React.StrictMode>
+        <BackendHarness
+          initialState={detected}
+          capture={(state) => { latestState = state; }}
+          toast={(message) => toasts.push(message)}
+        />
+      </React.StrictMode>,
+    );
+  });
+  await act(async () => findButtonByText(renderer.root, "充值订单").props.onClick());
+  const confirm = renderer.root.findAllByType("button").find(
+    (button) => textContent(button) === "确认到账" && button.props.disabled === false,
+  );
+  assert.ok(confirm);
+  console.error = (...args: unknown[]) => warnings.push(args.map(String).join(" "));
+  try {
+    await act(async () => confirm.props.onClick());
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(latestState.rechargeOrders.at(-1)?.status, "SUCCESS");
+  assert.deepEqual(toasts, ["充值订单已确认到账"]);
+  assert.equal(
+    warnings.filter((message) => /update function|cannot update|setstate/i.test(message)).length,
+    0,
+  );
+});
+
 test("backend confirmation reports review after a detected user's account is frozen", async () => {
   const created = createRechargeOrder(
     createPrototypeState(),

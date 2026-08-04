@@ -82,7 +82,8 @@ export function createRechargeOrder(state, userId, baseAmount, nowIso) {
     userName: user.userName,
     network: "USDT-TRC20",
     address: next.rechargeSettings.receivingAddress,
-    confirmations: next.rechargeSettings.requiredConfirmations,
+    requiredConfirmations: next.rechargeSettings.requiredConfirmations,
+    confirmations: 0,
     baseAmount: roundMoney(baseAmount),
     decimalSuffix,
     payableAmount,
@@ -181,6 +182,7 @@ export function detectRechargeOrder(
   order.receivedAmount = receivedAmount;
   order.txHash = normalizedTxHash;
   order.detectedAt = nowIso;
+  order.confirmations = 1;
 
   const user = getUserById(next, order.userId);
   if (order.status === "EXPIRED" || Date.parse(order.expiresAt) <= Date.parse(nowIso)) {
@@ -215,7 +217,7 @@ export function confirmRechargeOrder(state, orderId, nowIso) {
   }
 
   const user = getUserById(next, order.userId);
-  if (!user || user.status !== "ACTIVE") {
+  if (!wasSuccessful && (!user || user.status !== "ACTIVE")) {
     applyReview(
       order,
       user ? "账户已冻结，确认转入人工复核" : "用户数据异常，确认转入人工复核",
@@ -253,6 +255,7 @@ export function confirmRechargeOrder(state, orderId, nowIso) {
   const confirmedOrder = requireOrder(funded, orderId);
   if (!wasSuccessful) {
     confirmedOrder.status = "SUCCESS";
+    confirmedOrder.confirmations = confirmedOrder.requiredConfirmations;
     confirmedOrder.confirmedAt = nowIso;
   }
   return funded;
