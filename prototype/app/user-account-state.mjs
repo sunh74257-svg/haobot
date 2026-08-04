@@ -1,4 +1,6 @@
 export const CLIENT_USER_ID = "TG88800001";
+export const RECHARGE_EFFECTS_REVIEW_KIND =
+  "RECHARGE_EFFECTS_INCONSISTENT";
 
 const ACTIVE_RENTAL_STATUSES = new Set(["ACTIVE", "QUOTA_USED"]);
 
@@ -209,6 +211,7 @@ function isUserLedgerConsistent(state, userId) {
 function rechargeEffectsError(message = "充值记录副作用不一致") {
   const error = new Error(message);
   error.code = "RECHARGE_EFFECTS_INCONSISTENT";
+  error.reviewKind = RECHARGE_EFFECTS_REVIEW_KIND;
   return error;
 }
 

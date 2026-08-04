@@ -340,6 +340,17 @@ test("TRC20 idempotency rejects records with missing ledger or inconsistent bala
     ),
     /充值记录副作用不一致/,
   );
+
+  let structuredError;
+  try {
+    rechargeUserBalance(missingLedger, CLIENT_USER_ID, input);
+  } catch (error) {
+    structuredError = error;
+  }
+  assert.equal(
+    structuredError?.reviewKind,
+    "RECHARGE_EFFECTS_INCONSISTENT",
+  );
 });
 
 test("balance payment decreases balance and creates a signed payment transaction", () => {

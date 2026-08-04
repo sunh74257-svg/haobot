@@ -3,8 +3,14 @@ import test from "node:test";
 
 import { createPrototypeState } from "../app/prototype-state.mjs";
 import {
+  confirmRechargeOrder,
+  createRechargeOrder,
+  detectRechargeOrder,
+} from "../app/recharge-order-state.mjs";
+import {
   CLIENT_USER_ID,
   getUserById,
+  rechargeUserBalance,
 } from "../app/user-account-state.mjs";
 import {
   applyClientCoupon,
@@ -123,6 +129,18 @@ function appendSecondSuccessRecharge(business) {
   return order;
 }
 
+function appendPersistenceTestUsers(state, count) {
+  const template = state.users[0];
+  for (let index = 1; index <= count; index += 1) {
+    state.users.push({
+      ...template,
+      userId: `TG-PERSIST-${String(index).padStart(3, "0")}`,
+      userName: `persist_${index}`,
+      balance: 0,
+    });
+  }
+}
+
 test("client state starts at home without a duplicate balance", () => {
   const client = createTelegramClientState();
 
@@ -180,6 +198,103 @@ test("persisted prototype state round-trips with a version", () => {
   assert.equal(JSON.parse(serializePrototype(business, client)).version, 3);
   assert.equal(restored.business.users.length, business.users.length);
   assert.equal(restored.business.numbers.length, business.numbers.length);
+});
+
+test("version 3 round-trips all 99 cent suffixes at 10U and 10000U", () => {
+  let business = createPrototypeState();
+  appendPersistenceTestUsers(business, 198);
+  let userIndex = business.users.length - 198;
+
+  for (const baseAmount of [10, 10_000]) {
+    for (let cents = 1; cents <= 99; cents += 1) {
+      const userId = business.users[userIndex].userId;
+      userIndex += 1;
+      const created = createRechargeOrder(
+        business,
+        userId,
+        baseAmount,
+        "2026-07-30T08:25:40Z",
+      );
+      business = detectRechargeOrder(
+        created.state,
+        created.order.id,
+        Number(`${baseAmount}.${String(cents).padStart(2, "0")}`),
+        `0xpersist-${baseAmount}-${cents}`,
+        "2026-07-30T08:26:00Z",
+      );
+    }
+  }
+
+  const restored = loadPersistedPrototype(
+    serializePrototype(business, createTelegramClientState()),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+
+  assert.equal(restored.business.rechargeOrders.length, 199);
+  for (const baseAmount of [10, 10_000]) {
+    const orders = restored.business.rechargeOrders.filter(
+      (order) => order.baseAmount === baseAmount,
+    );
+    assert.equal(orders.length, 99);
+    assert.ok(orders.every((order) => order.status === "DETECTED"));
+    assert.deepEqual(
+      orders.map((order) => order.decimalSuffix),
+      Array.from({ length: 99 }, (_, index) => (index + 1) / 100),
+    );
+  }
+});
+
+test("version 3 accepts only explicitly quarantined recharge review evidence", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    100.01,
+    "0xpersistence-review-evidence",
+    "2026-07-30T08:26:00Z",
+  );
+  const partial = rechargeUserBalance(detected, CLIENT_USER_ID, {
+    amount: 100.01,
+    method: "TRC20",
+    rechargeNo: created.order.rechargeNo,
+    referenceOrderId: created.order.id,
+    txHash: "0xpersistence-review-evidence",
+    nowIso: "2026-07-30T08:26:05Z",
+  });
+  partial.accountTransactions = partial.accountTransactions.filter(
+    (row) => row.referenceNo !== created.order.rechargeNo,
+  );
+  const reviewed = confirmRechargeOrder(
+    partial,
+    created.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+
+  const restored = loadPersistedPrototype(
+    serializePrototype(reviewed, createTelegramClientState()),
+    fallbackBusiness,
+    fallbackClient,
+  );
+  assert.deepEqual(restored.business, reviewed);
+
+  const unmarked = structuredClone(reviewed);
+  delete unmarked.rechargeOrders.find(
+    (order) => order.id === created.order.id,
+  ).reviewKind;
+  const rejected = loadPersistedPrototype(
+    serializePrototype(unmarked, createTelegramClientState()),
+    fallbackBusiness,
+    fallbackClient,
+  );
+  assert.deepEqual(rejected.business, fallbackBusiness);
 });
 
 test("malformed persisted state safely falls back to fresh data", () => {
@@ -532,6 +647,10 @@ test("version 3 persistence enforces the recharge order status field matrix", ()
       const order = appendSecondSuccessRecharge(business);
       order.confirmedAt = null;
     }],
+    ["success carries a quarantine marker", (business) => {
+      const order = appendSecondSuccessRecharge(business);
+      order.reviewKind = "RECHARGE_EFFECTS_INCONSISTENT";
+    }],
     ["review is missing reason and reviewedAt", (business) => {
       business.rechargeOrders.push(reviewRechargeOrder(
         business.rechargeOrders[0],
@@ -573,6 +692,22 @@ test("version 3 persistence enforces the recharge order status field matrix", ()
           payableAmount: 100.01,
           status: "CANCELLED",
           cancelledAt: null,
+        },
+      ));
+    }],
+    ["cancelled carries a quarantine marker", (business) => {
+      business.rechargeOrders.push(pendingRechargeOrder(
+        business.rechargeOrders[0],
+        {
+          id: 2,
+          rechargeNo: "GYRECH-CANCELLED-MARKED",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+          status: "CANCELLED",
+          cancelledAt: "2026-07-30T08:26:10Z",
+          reviewKind: "RECHARGE_EFFECTS_INCONSISTENT",
         },
       ));
     }],

@@ -3,6 +3,7 @@ import {
   CLIENT_USER_ID,
   chargeUserBalance,
   rechargeUserBalance,
+  RECHARGE_EFFECTS_REVIEW_KIND,
 } from "./user-account-state.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
@@ -73,8 +74,12 @@ function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+function roundMoney(value) {
+  return Math.round(value * 100) / 100;
+}
+
 function hasCentPrecision(value) {
-  return isFiniteNumber(value) && Number.isInteger(value * 100);
+  return isFiniteNumber(value) && roundMoney(value) === value;
 }
 
 function normalizeTxHash(value) {
@@ -230,6 +235,7 @@ function isRechargeSettings(settings) {
 }
 
 function isRechargeOrderRow(row) {
+  const suffixCents = Math.round(row?.decimalSuffix * 100);
   return isRecord(row) &&
     isId(row.id) &&
     isNonEmptyString(row.rechargeNo) &&
@@ -237,9 +243,9 @@ function isRechargeOrderRow(row) {
     Number.isInteger(row.baseAmount) &&
     row.baseAmount > 0 &&
     isFiniteNumber(row.decimalSuffix) &&
-    Number.isInteger(row.decimalSuffix * 100) &&
-    row.decimalSuffix * 100 >= 1 &&
-    row.decimalSuffix * 100 <= 99 &&
+    hasCentPrecision(row.decimalSuffix) &&
+    suffixCents >= 1 &&
+    suffixCents <= 99 &&
     hasCentPrecision(row.payableAmount) &&
     row.payableAmount ===
       Math.round((row.baseAmount + row.decimalSuffix) * 100) / 100 &&
@@ -257,6 +263,11 @@ function isRechargeOrderRow(row) {
     ].includes(row.status) &&
     (row.txHash === null || isNormalizedTxHash(row.txHash)) &&
     (row.reviewReason === null || isNonEmptyString(row.reviewReason)) &&
+    (
+      row.reviewKind === undefined ||
+      row.reviewKind === null ||
+      row.reviewKind === RECHARGE_EFFECTS_REVIEW_KIND
+    ) &&
     isTimestamp(row.createdAt) &&
     isTimestamp(row.expiresAt) &&
     isNullableTimestamp(row.detectedAt) &&
@@ -272,10 +283,15 @@ function hasEmptyDetectionFields(row) {
     row.detectedAt === null;
 }
 
+function hasNoReviewKind(row) {
+  return row.reviewKind === undefined || row.reviewKind === null;
+}
+
 function hasNoTerminalFields(row) {
   return row.confirmedAt === null &&
     row.cancelledAt === null &&
     row.reviewReason === null &&
+    hasNoReviewKind(row) &&
     row.reviewedAt === null;
 }
 
@@ -298,6 +314,7 @@ function isRechargeOrderStatusMatrixValid(row) {
       isTimestamp(row.confirmedAt) &&
       row.cancelledAt === null &&
       row.reviewReason === null &&
+      hasNoReviewKind(row) &&
       row.reviewedAt === null;
   }
   if (row.status === "REVIEW") {
@@ -321,14 +338,49 @@ function isRechargeOrderStatusMatrixValid(row) {
       isTimestamp(row.cancelledAt) &&
       row.confirmedAt === null &&
       row.reviewReason === null &&
+      hasNoReviewKind(row) &&
       row.reviewedAt === null;
   }
   return false;
 }
 
+function isQuarantinedRechargeReview(order) {
+  return order.status === "REVIEW" &&
+    order.reviewKind === RECHARGE_EFFECTS_REVIEW_KIND &&
+    hasExactDetectedPayment(order);
+}
+
+function hasUniqueValuesOrQuarantinedDuplicates(
+  collection,
+  selector,
+  quarantinedOrderIds,
+) {
+  const groups = new Map();
+  for (const row of collection) {
+    const key = selector(row);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  return [...groups.values()].every(
+    (group) => group.length === 1 || (
+      group.every(
+        (row) =>
+          row.method === "TRC20" &&
+          quarantinedOrderIds.has(row.referenceOrderId),
+      ) &&
+      new Set(group.map((row) => row.referenceOrderId)).size === 1
+    ),
+  );
+}
+
 function hasValidRechargeCollections(business) {
   const orders = business.rechargeOrders;
   const records = business.rechargeRecords;
+  const quarantinedOrders = orders.filter(isQuarantinedRechargeReview);
+  const quarantinedOrderIds = new Set(
+    quarantinedOrders.map((order) => order.id),
+  );
   const activeOrders = orders.filter((order) =>
     ["PENDING", "DETECTED", "CONFIRMING"].includes(order.status)
   );
@@ -338,14 +390,23 @@ function hasValidRechargeCollections(business) {
     !hasUniqueValues(orders, (order) => order.id) ||
     !hasUniqueValues(orders, (order) => order.rechargeNo) ||
     !hasUniqueValues(records, (record) => record.id) ||
-    !hasUniqueValues(records, (record) => record.rechargeNo) ||
+    !hasUniqueValuesOrQuarantinedDuplicates(
+      records,
+      (record) => record.rechargeNo,
+      quarantinedOrderIds,
+    ) ||
     !hasUniqueValues(business.accountTransactions, (row) => row.id) ||
     !hasUniqueValues(orderHashes, (order) => normalizeTxHash(order.txHash)) ||
-    !hasUniqueValues(recordHashes, (record) => normalizeTxHash(record.txHash)) ||
+    !hasUniqueValuesOrQuarantinedDuplicates(
+      recordHashes,
+      (record) => normalizeTxHash(record.txHash),
+      quarantinedOrderIds,
+    ) ||
     !hasUniqueValues(activeOrders, (order) => order.userId) ||
     !hasUniqueValues(
       activeOrders,
-      (order) => `${order.baseAmount}:${order.decimalSuffix * 100}`,
+      (order) =>
+        `${order.baseAmount}:${Math.round(order.decimalSuffix * 100)}`,
     ) ||
     orders.some(
       (order) =>
@@ -363,13 +424,9 @@ function hasValidRechargeCollections(business) {
     );
     if (matchingOrders.length !== 1) return false;
     const order = matchingOrders[0];
-    if (
-      order.status !== "SUCCESS" ||
-      order.userId !== record.userId ||
-      order.receivedAmount !== record.amount ||
-      order.rechargeNo !== record.rechargeNo ||
-      normalizeTxHash(order.txHash) !== normalizeTxHash(record.txHash)
-    ) {
+    const isSuccessEvidence = order.status === "SUCCESS";
+    const isQuarantinedEvidence = quarantinedOrderIds.has(order.id);
+    if (!isSuccessEvidence && !isQuarantinedEvidence) {
       return false;
     }
     const sameHashOrders = orders.filter(
@@ -377,7 +434,19 @@ function hasValidRechargeCollections(business) {
         item.txHash !== null &&
         normalizeTxHash(item.txHash) === normalizeTxHash(record.txHash),
     );
-    if (sameHashOrders.length !== 1 || sameHashOrders[0].id !== order.id) {
+    if (
+      sameHashOrders.some((item) => item.id !== order.id) ||
+      (isSuccessEvidence && sameHashOrders.length !== 1)
+    ) {
+      return false;
+    }
+    if (isQuarantinedEvidence) continue;
+    if (
+      order.userId !== record.userId ||
+      order.receivedAmount !== record.amount ||
+      order.rechargeNo !== record.rechargeNo ||
+      normalizeTxHash(order.txHash) !== normalizeTxHash(record.txHash)
+    ) {
       return false;
     }
     const matchingTransactions = business.accountTransactions.filter(
@@ -401,11 +470,46 @@ function hasValidRechargeCollections(business) {
       return false;
     }
   }
+  for (const order of quarantinedOrders) {
+    if (
+      trc20Records.filter((record) => record.referenceOrderId === order.id)
+        .length === 0
+    ) {
+      return false;
+    }
+  }
   return true;
 }
 
+function getQuarantinedUserIds(business) {
+  const userIds = new Set();
+  for (const order of business.rechargeOrders.filter(
+    isQuarantinedRechargeReview,
+  )) {
+    userIds.add(order.userId);
+    const records = business.rechargeRecords.filter(
+      (record) =>
+        record.method === "TRC20" &&
+        record.referenceOrderId === order.id,
+    );
+    const referenceNumbers = new Set([
+      order.rechargeNo,
+      ...records.map((record) => record.rechargeNo),
+    ]);
+    for (const record of records) userIds.add(record.userId);
+    for (const transaction of business.accountTransactions) {
+      if (referenceNumbers.has(transaction.referenceNo)) {
+        userIds.add(transaction.userId);
+      }
+    }
+  }
+  return userIds;
+}
+
 function hasConsistentAccountBalances(business) {
+  const quarantinedUserIds = getQuarantinedUserIds(business);
   for (const user of business.users) {
+    if (quarantinedUserIds.has(user.userId)) continue;
     let balance = 0;
     for (const transaction of business.accountTransactions.filter(
       (item) => item.userId === user.userId,

@@ -1,4 +1,8 @@
-import { getUserById, rechargeUserBalance } from "./user-account-state.mjs";
+import {
+  getUserById,
+  rechargeUserBalance,
+  RECHARGE_EFFECTS_REVIEW_KIND,
+} from "./user-account-state.mjs";
 
 export const ACTIVE_RECHARGE_STATUSES = new Set([
   "PENDING",
@@ -15,7 +19,7 @@ function normalizeTxHash(value) {
 }
 
 function hasCentPrecision(value) {
-  return Number.isInteger(value * 100);
+  return Number.isFinite(value) && roundMoney(value) === value;
 }
 
 function utcDate(value) {
@@ -80,6 +84,7 @@ export function createRechargeOrder(state, userId, baseAmount, nowIso) {
     status: "PENDING",
     txHash: null,
     reviewReason: null,
+    reviewKind: null,
     createdAt: nowIso,
     expiresAt: new Date(
       Date.parse(nowIso) + next.rechargeSettings.expiryMinutes * 60_000,
@@ -112,9 +117,10 @@ function requireOrder(state, orderId) {
   return order;
 }
 
-function applyReview(order, reason, nowIso) {
+function applyReview(order, reason, nowIso, reviewKind = null) {
   order.status = "REVIEW";
   order.reviewReason = reason;
+  order.reviewKind = reviewKind;
   order.reviewedAt = nowIso;
   order.confirmedAt = null;
   order.cancelledAt = null;
@@ -202,7 +208,12 @@ export function confirmRechargeOrder(state, orderId, nowIso) {
     });
   } catch (error) {
     if (error?.code === "RECHARGE_EFFECTS_INCONSISTENT") {
-      applyReview(order, error.message, nowIso);
+      applyReview(
+        order,
+        error.message,
+        nowIso,
+        error.reviewKind ?? RECHARGE_EFFECTS_REVIEW_KIND,
+      );
       return next;
     }
     throw error;

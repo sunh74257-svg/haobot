@@ -18,6 +18,23 @@ import {
   rechargeUserBalance,
   setUserFrozen,
 } from "../app/user-account-state.mjs";
+import {
+  createTelegramClientState,
+  loadPersistedPrototype,
+  serializePrototype,
+} from "../app/telegram-client-state.mjs";
+
+function appendRechargeTestUsers(state, count, prefix) {
+  const template = state.users[0];
+  for (let index = 1; index <= count; index += 1) {
+    state.users.push({
+      ...template,
+      userId: `${prefix}${String(index).padStart(3, "0")}`,
+      userName: `${prefix.toLocaleLowerCase()}_${index}`,
+      balance: 0,
+    });
+  }
+}
 
 test("rejects invalid recharge base amounts without changing state", () => {
   const invalidAmounts = [0, -1, 10.5, "100", Number.NaN, Infinity];
@@ -101,6 +118,44 @@ test("detects an exact payment for an active user without mutating the input", (
   assert.equal(order.txHash, "0xmock-recharge-10001");
   assert.equal(order.detectedAt, "2026-07-30T08:26:00Z");
   assert.equal(getUserById(detected, CLIENT_USER_ID).balance, 0);
+});
+
+test("detects all 99 exact cent suffixes at the minimum and maximum base amounts", () => {
+  let state = createPrototypeState();
+  appendRechargeTestUsers(state, 198, "TG-CENT-");
+  let userIndex = state.users.length - 198;
+
+  for (const baseAmount of [10, 10_000]) {
+    for (let cents = 1; cents <= 99; cents += 1) {
+      const user = state.users[userIndex];
+      userIndex += 1;
+      const expectedAmount = Number(
+        `${baseAmount}.${String(cents).padStart(2, "0")}`,
+      );
+      const created = createRechargeOrder(
+        state,
+        user.userId,
+        baseAmount,
+        "2026-07-30T08:25:40Z",
+      );
+
+      assert.equal(created.order.decimalSuffix, cents / 100);
+      assert.equal(created.order.payableAmount, expectedAmount);
+      state = detectRechargeOrder(
+        created.state,
+        created.order.id,
+        expectedAmount,
+        `0xexact-${baseAmount}-${cents}`,
+        "2026-07-30T08:26:00Z",
+      );
+      assert.equal(
+        state.rechargeOrders.find((order) => order.id === created.order.id)
+          .status,
+        "DETECTED",
+        `${expectedAmount} should be detected exactly`,
+      );
+    }
+  }
 });
 
 test("routes expired, frozen, and mismatched payments to review without credit", () => {
@@ -449,6 +504,124 @@ test("confirmation reviews an existing recharge record with conflicting fields",
 
   assert.equal(order.status, "REVIEW");
   assert.match(order.reviewReason, /充值订单已存在且信息不匹配/);
+});
+
+test("effect anomalies enter an auditable review that survives persistence", () => {
+  function buildDetected(txHash) {
+    const created = createRechargeOrder(
+      createPrototypeState(),
+      CLIENT_USER_ID,
+      100,
+      "2026-07-30T08:25:40Z",
+    );
+    const detected = detectRechargeOrder(
+      created.state,
+      created.order.id,
+      100.01,
+      txHash,
+      "2026-07-30T08:26:00Z",
+    );
+    return { created, detected };
+  }
+
+  function creditDetected(detected, created, nowIso) {
+    const order = detected.rechargeOrders.find(
+      (row) => row.id === created.order.id,
+    );
+    return rechargeUserBalance(detected, CLIENT_USER_ID, {
+      amount: 100.01,
+      method: "TRC20",
+      rechargeNo: created.order.rechargeNo,
+      referenceOrderId: created.order.id,
+      txHash: order.txHash,
+      nowIso,
+    });
+  }
+
+  const cases = [
+    ["missing ledger", (txHash) => {
+      const { created, detected } = buildDetected(txHash);
+      const state = creditDetected(
+        detected,
+        created,
+        "2026-07-30T08:26:05Z",
+      );
+      state.accountTransactions = state.accountTransactions.filter(
+        (row) => row.referenceNo !== created.order.rechargeNo,
+      );
+      return { state, orderId: created.order.id };
+    }],
+    ["wrong balance", (txHash) => {
+      const { created, detected } = buildDetected(txHash);
+      const state = creditDetected(
+        detected,
+        created,
+        "2026-07-30T08:26:05Z",
+      );
+      getUserById(state, CLIENT_USER_ID).balance = 0;
+      return { state, orderId: created.order.id };
+    }],
+    ["conflicting record", (txHash) => {
+      const { created, detected } = buildDetected(txHash);
+      const state = creditDetected(
+        detected,
+        created,
+        "2026-07-30T08:26:05Z",
+      );
+      state.rechargeRecords.find(
+        (row) => row.referenceOrderId === created.order.id,
+      ).amount = 100.02;
+      return { state, orderId: created.order.id };
+    }],
+    ["successful retry with missing ledger", (txHash) => {
+      const { created, detected } = buildDetected(txHash);
+      const state = confirmRechargeOrder(
+        detected,
+        created.order.id,
+        "2026-07-30T08:26:05Z",
+      );
+      state.accountTransactions = state.accountTransactions.filter(
+        (row) => row.referenceNo !== created.order.rechargeNo,
+      );
+      return { state, orderId: created.order.id };
+    }],
+  ];
+
+  for (const [index, [label, arrange]] of cases.entries()) {
+    const { state, orderId } = arrange(`0xreview-evidence-${index}`);
+    const recordsBefore = structuredClone(state.rechargeRecords);
+    const transactionsBefore = structuredClone(state.accountTransactions);
+    const usersBefore = structuredClone(state.users);
+    const reviewed = confirmRechargeOrder(
+      state,
+      orderId,
+      "2026-07-30T08:26:10Z",
+    );
+    const order = reviewed.rechargeOrders.find((row) => row.id === orderId);
+
+    assert.equal(order.status, "REVIEW", label);
+    assert.equal(
+      order.reviewKind,
+      "RECHARGE_EFFECTS_INCONSISTENT",
+      label,
+    );
+    assert.deepEqual(reviewed.rechargeRecords, recordsBefore, label);
+    assert.deepEqual(reviewed.accountTransactions, transactionsBefore, label);
+    assert.deepEqual(reviewed.users, usersBefore, label);
+
+    const restored = loadPersistedPrototype(
+      serializePrototype(reviewed, createTelegramClientState()),
+      createPrototypeState(),
+      createTelegramClientState(),
+    );
+    assert.deepEqual(restored.business, reviewed, `${label} round-trip`);
+    assert.equal(
+      restored.business.rechargeOrders.find((row) => row.id === orderId)
+        .status,
+      "REVIEW",
+      label,
+    );
+  }
 });
 
 test("confirmation rejects orders that were not detected", () => {
