@@ -141,6 +141,38 @@ function appendPersistenceTestUsers(state, count) {
   }
 }
 
+function createQuarantinedRechargeReviewWithoutLedger() {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    100.01,
+    "0xtimezone-review-evidence",
+    "2026-07-30T08:26:00Z",
+  );
+  const partial = rechargeUserBalance(detected, CLIENT_USER_ID, {
+    amount: 100.01,
+    method: "TRC20",
+    rechargeNo: created.order.rechargeNo,
+    referenceOrderId: created.order.id,
+    txHash: "0xtimezone-review-evidence",
+    nowIso: "2026-07-30T08:26:05Z",
+  });
+  partial.accountTransactions = partial.accountTransactions.filter(
+    (row) => row.referenceNo !== created.order.rechargeNo,
+  );
+  return confirmRechargeOrder(
+    partial,
+    created.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+}
+
 test("client state starts at home without a duplicate balance", () => {
   const client = createTelegramClientState();
 
@@ -340,6 +372,98 @@ test("version 3 accepts only explicitly quarantined recharge review evidence", (
     );
     assert.deepEqual(forgedRestored.business, fallbackBusiness, label);
   }
+});
+
+for (const [offsetKind, laterAt, earlierAt] of [
+  [
+    "positive",
+    "2026-07-30T11:00:00Z",
+    "2026-07-30T20:00:00+10:00",
+  ],
+  [
+    "negative",
+    "2026-07-30T09:00:00-10:00",
+    "2026-07-30T18:00:00Z",
+  ],
+]) {
+  test(`version 3 rejects descending ledger times with a ${offsetKind} timezone offset`, () => {
+    const fallbackBusiness = createPrototypeState();
+    const fallbackClient = createTelegramClientState();
+    const forged = createQuarantinedRechargeReviewWithoutLedger();
+    forged.accountTransactions.push(
+      {
+        id: 98,
+        userId: CLIENT_USER_ID,
+        type: "ADMIN_CREDIT",
+        amount: 5,
+        beforeBalance: 100.01,
+        afterBalance: 105.01,
+        reason: "无关伪造账变一",
+        operator: "attacker",
+        referenceNo: "UNRELATED-FORGED-ONE",
+        createdAt: laterAt,
+      },
+      {
+        id: 99,
+        userId: CLIENT_USER_ID,
+        type: "ADMIN_CREDIT",
+        amount: 5,
+        beforeBalance: 105.01,
+        afterBalance: 110.01,
+        reason: "无关伪造账变二",
+        operator: "attacker",
+        referenceNo: "UNRELATED-FORGED-TWO",
+        createdAt: earlierAt,
+      },
+    );
+    getUserById(forged, CLIENT_USER_ID).balance = 110.01;
+
+    const restored = loadPersistedPrototype(
+      serializePrototype(forged, createTelegramClientState()),
+      fallbackBusiness,
+      fallbackClient,
+    );
+    assert.deepEqual(restored.business, fallbackBusiness);
+  });
+}
+
+test("version 3 round-trips absolute ledger order across a quarantine boundary", () => {
+  const business = createQuarantinedRechargeReviewWithoutLedger();
+  business.accountTransactions.push(
+    {
+      id: 98,
+      userId: CLIENT_USER_ID,
+      type: "ADMIN_CREDIT",
+      amount: 5,
+      beforeBalance: 0,
+      afterBalance: 5,
+      reason: "隔离前合法账变",
+      operator: "admin",
+      referenceNo: "VALID-BEFORE-QUARANTINE",
+      createdAt: "2026-07-30T18:00:00+10:00",
+    },
+    {
+      id: 99,
+      userId: CLIENT_USER_ID,
+      type: "ADMIN_CREDIT",
+      amount: 5,
+      beforeBalance: 105.01,
+      afterBalance: 110.01,
+      reason: "隔离后合法账变",
+      operator: "admin",
+      referenceNo: "VALID-AFTER-QUARANTINE",
+      createdAt: "2026-07-30T09:00:00Z",
+    },
+  );
+  getUserById(business, CLIENT_USER_ID).balance = 110.01;
+
+  const restored = loadPersistedPrototype(
+    serializePrototype(business, createTelegramClientState()),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+
+  assert.deepEqual(restored.business, business);
 });
 
 test("malformed persisted state safely falls back to fresh data", () => {

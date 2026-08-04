@@ -94,6 +94,10 @@ function isTimestamp(value) {
   return isNonEmptyString(value) && Number.isFinite(Date.parse(value));
 }
 
+function timestampValue(value) {
+  return Date.parse(value);
+}
+
 function isNullableTimestamp(value) {
   return value === null || isTimestamp(value);
 }
@@ -535,7 +539,10 @@ function getQuarantinedBalanceContexts(business) {
       ...records.map((record) => record.createdAt),
       ...relatedTransactions.map((transaction) => transaction.createdAt),
       order.reviewedAt,
-    ].filter(isTimestamp).sort()[0];
+    ]
+      .filter(isTimestamp)
+      .map(timestampValue)
+      .sort((a, b) => a - b)[0];
     for (const userId of affectedUserIds) {
       const userContexts = contexts.get(userId) ?? [];
       userContexts.push({
@@ -567,7 +574,7 @@ function hasConsistentAccountBalances(business) {
   const quarantinedContexts = getQuarantinedBalanceContexts(business);
   for (const user of business.users) {
     const contexts = [...(quarantinedContexts.get(user.userId) ?? [])]
-      .sort((a, b) => a.eventAt.localeCompare(b.eventAt));
+      .sort((a, b) => a.eventAt - b.eventAt);
     const transactions = business.accountTransactions.filter(
       (item) => item.userId === user.userId,
     );
@@ -575,16 +582,17 @@ function hasConsistentAccountBalances(business) {
     let contextIndex = 0;
     let previousCreatedAt = null;
     for (const transaction of transactions) {
+      const transactionCreatedAt = timestampValue(transaction.createdAt);
       if (
         previousCreatedAt !== null &&
-        transaction.createdAt < previousCreatedAt
+        transactionCreatedAt < previousCreatedAt
       ) {
         return false;
       }
-      previousCreatedAt = transaction.createdAt;
+      previousCreatedAt = transactionCreatedAt;
       while (
         contextIndex < contexts.length &&
-        contexts[contextIndex].eventAt <= transaction.createdAt
+        contexts[contextIndex].eventAt <= transactionCreatedAt
       ) {
         balances = expandQuarantinedBalances(
           balances,
