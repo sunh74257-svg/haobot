@@ -15,6 +15,7 @@ import {
 import {
   CLIENT_USER_ID,
   getUserById,
+  rechargeUserBalance,
   setUserFrozen,
 } from "../app/user-account-state.mjs";
 
@@ -154,6 +155,64 @@ test("routes expired, frozen, and mismatched payments to review without credit",
   }
 });
 
+test("routes over-precision received amounts to review without rounding them", () => {
+  for (const receivedAmount of [100.014, 100.009]) {
+    const created = createRechargeOrder(
+      createPrototypeState(),
+      CLIENT_USER_ID,
+      100,
+      "2026-07-30T08:25:40Z",
+    );
+    const reviewed = detectRechargeOrder(
+      created.state,
+      created.order.id,
+      receivedAmount,
+      `0xprecision-${String(receivedAmount).replace(".", "-")}`,
+      "2026-07-30T08:26:00Z",
+    );
+    const order = reviewed.rechargeOrders.find(
+      (row) => row.id === created.order.id,
+    );
+
+    assert.equal(order.status, "REVIEW", String(receivedAmount));
+    assert.equal(order.receivedAmount, receivedAmount, String(receivedAmount));
+    assert.equal(getUserById(reviewed, CLIENT_USER_ID).balance, 0);
+  }
+});
+
+test("rejects a transaction hash already stored on a recharge record", () => {
+  const state = createPrototypeState();
+  const recordOnlyTxHash = "0xrecord-only-hash";
+  state.rechargeRecords.push({
+    id: 99,
+    userId: state.users[1].userId,
+    rechargeNo: "GYRECH-RECORD-ONLY",
+    amount: 88.88,
+    method: "TRC20",
+    status: "SUCCESS",
+    referenceOrderId: 999,
+    txHash: recordOnlyTxHash,
+    createdAt: "2026-07-29T08:00:00Z",
+  });
+  const created = createRechargeOrder(
+    state,
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+
+  assert.throws(
+    () => detectRechargeOrder(
+      created.state,
+      created.order.id,
+      100.01,
+      `  ${recordOnlyTxHash.toLocaleUpperCase()}  `,
+      "2026-07-30T08:26:00Z",
+    ),
+    /交易哈希已存在/,
+  );
+});
+
 test("rejects empty and duplicate transaction hashes", () => {
   const created = createRechargeOrder(
     createPrototypeState(),
@@ -264,6 +323,134 @@ test("successful confirmation credits the complete unique amount exactly once", 
   assert.notEqual(second, first);
 });
 
+test("confirmation sends a partial idempotent write to safe review", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    100.01,
+    "0xmock-partial-confirmation",
+    "2026-07-30T08:26:00Z",
+  );
+  const partiallyCredited = rechargeUserBalance(detected, CLIENT_USER_ID, {
+    amount: 100.01,
+    method: "TRC20",
+    rechargeNo: created.order.rechargeNo,
+    referenceOrderId: created.order.id,
+    txHash: "0xmock-partial-confirmation",
+    nowIso: "2026-07-30T08:26:05Z",
+  });
+  partiallyCredited.accountTransactions =
+    partiallyCredited.accountTransactions.filter(
+      (item) => item.referenceNo !== created.order.rechargeNo,
+    );
+
+  const reviewed = confirmRechargeOrder(
+    partiallyCredited,
+    created.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+  const order = reviewed.rechargeOrders.find(
+    (item) => item.id === created.order.id,
+  );
+
+  assert.equal(order.status, "REVIEW");
+  assert.match(order.reviewReason, /充值记录副作用不一致/);
+  assert.equal(
+    reviewed.rechargeRecords.filter(
+      (item) => item.referenceOrderId === created.order.id,
+    ).length,
+    1,
+  );
+  assert.equal(
+    reviewed.accountTransactions.filter(
+      (item) => item.referenceNo === created.order.rechargeNo,
+    ).length,
+    0,
+  );
+});
+
+test("repeated success confirmation reviews missing idempotent side effects", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    100.01,
+    "0xmock-success-replay",
+    "2026-07-30T08:26:00Z",
+  );
+  const successful = confirmRechargeOrder(
+    detected,
+    created.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+  successful.accountTransactions = successful.accountTransactions.filter(
+    (item) => item.referenceNo !== created.order.rechargeNo,
+  );
+
+  const reviewed = confirmRechargeOrder(
+    successful,
+    created.order.id,
+    "2026-07-30T08:26:20Z",
+  );
+  const order = reviewed.rechargeOrders.find(
+    (item) => item.id === created.order.id,
+  );
+
+  assert.equal(order.status, "REVIEW");
+  assert.equal(order.confirmedAt, null);
+  assert.match(order.reviewReason, /充值记录副作用不一致/);
+});
+
+test("confirmation reviews an existing recharge record with conflicting fields", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    100.01,
+    "0xmock-conflicting-record",
+    "2026-07-30T08:26:00Z",
+  );
+  const credited = rechargeUserBalance(detected, CLIENT_USER_ID, {
+    amount: 100.01,
+    method: "TRC20",
+    rechargeNo: created.order.rechargeNo,
+    referenceOrderId: created.order.id,
+    txHash: "0xmock-conflicting-record",
+    nowIso: "2026-07-30T08:26:05Z",
+  });
+  credited.rechargeRecords.find(
+    (item) => item.referenceOrderId === created.order.id,
+  ).amount = 100.02;
+
+  const reviewed = confirmRechargeOrder(
+    credited,
+    created.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+  const order = reviewed.rechargeOrders.find(
+    (item) => item.id === created.order.id,
+  );
+
+  assert.equal(order.status, "REVIEW");
+  assert.match(order.reviewReason, /充值订单已存在且信息不匹配/);
+});
+
 test("confirmation rejects orders that were not detected", () => {
   const created = createRechargeOrder(
     createPrototypeState(),
@@ -334,7 +521,7 @@ test("cancels pending orders and supports explicit review reasons immutably", ()
 
 test("derives recharge metrics and filters matching rows newest-first", () => {
   const state = createPrototypeState();
-  const [firstUser, secondUser, thirdUser] = state.users.slice(1, 4);
+  const [firstUser, secondUser, thirdUser] = state.users.slice(2, 5);
   const successful = createRechargeOrder(
     state,
     CLIENT_USER_ID,
@@ -406,5 +593,15 @@ test("derives recharge metrics and filters matching rows newest-first", () => {
     filterRechargeOrders(finalState, { userId: firstUser.userId })
       .map((order) => order.id),
     [pending.order.id],
+  );
+});
+
+test("recharge metrics compare success dates in UTC across timezone offsets", () => {
+  const state = createPrototypeState();
+
+  assert.equal(
+    getRechargeOrderMetrics(state, "2026-07-30T00:30:00+08:00")
+      .todayReceivedAmount,
+    200.01,
   );
 });

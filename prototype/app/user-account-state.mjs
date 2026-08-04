@@ -187,6 +187,37 @@ function appendTransaction(state, user, transaction) {
   });
 }
 
+function isUserLedgerConsistent(state, userId) {
+  const user = getUserById(state, userId);
+  if (!user) return false;
+  let balance = 0;
+  for (const transaction of state.accountTransactions.filter(
+    (item) => item.userId === userId,
+  )) {
+    if (
+      transaction.beforeBalance !== balance ||
+      transaction.afterBalance !==
+        transaction.beforeBalance + transaction.amount
+    ) {
+      return false;
+    }
+    balance = transaction.afterBalance;
+  }
+  return user.balance === balance;
+}
+
+function rechargeEffectsError(message = "充值记录副作用不一致") {
+  const error = new Error(message);
+  error.code = "RECHARGE_EFFECTS_INCONSISTENT";
+  return error;
+}
+
+function normalizeTxHash(value) {
+  return typeof value === "string"
+    ? value.trim().toLocaleLowerCase()
+    : "";
+}
+
 export function adjustUserBalance(state, userId, input) {
   const amount = requirePositiveAmount(input.amount);
   if (!["CREDIT", "DEBIT"].includes(input.direction)) {
@@ -223,27 +254,42 @@ export function rechargeUserBalance(state, userId, input) {
   if (input.method === "TRC20") {
     rechargeNo = (input.rechargeNo ?? "").trim();
     referenceOrderId = input.referenceOrderId;
-    txHash = (input.txHash ?? "").trim().toLocaleLowerCase();
+    txHash = normalizeTxHash(input.txHash);
     if (!rechargeNo || referenceOrderId === null || referenceOrderId === undefined || !txHash) {
       throw new Error("TRC20充值信息不完整");
     }
-    const existing = state.rechargeRecords.find(
+    const existingRecords = state.rechargeRecords.filter(
       (record) => record.referenceOrderId === referenceOrderId,
     );
+    if (existingRecords.length > 1) throw rechargeEffectsError();
+    const [existing] = existingRecords;
     if (existing) {
       if (
         existing.userId !== userId ||
         existing.amount !== amount ||
         existing.method !== "TRC20" ||
         existing.rechargeNo !== rechargeNo ||
-        existing.txHash.toLocaleLowerCase() !== txHash
+        normalizeTxHash(existing.txHash) !== txHash
       ) {
-        throw new Error("充值订单已存在且信息不匹配");
+        throw rechargeEffectsError("充值订单已存在且信息不匹配");
+      }
+      const matchingTransactions = state.accountTransactions.filter(
+        (transaction) =>
+          transaction.referenceNo === rechargeNo,
+      );
+      if (
+        matchingTransactions.length !== 1 ||
+        matchingTransactions[0].type !== "RECHARGE" ||
+        matchingTransactions[0].userId !== userId ||
+        matchingTransactions[0].amount !== amount ||
+        !isUserLedgerConsistent(state, userId)
+      ) {
+        throw rechargeEffectsError();
       }
       return structuredClone(state);
     }
     if (state.rechargeRecords.some(
-      (record) => record.txHash?.toLocaleLowerCase() === txHash,
+      (record) => normalizeTxHash(record.txHash) === txHash,
     )) {
       throw new Error("交易哈希已存在");
     }

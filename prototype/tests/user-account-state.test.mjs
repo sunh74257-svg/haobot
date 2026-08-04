@@ -22,6 +22,27 @@ test("prototype state exposes one shared account for the demo client", () => {
   assert.ok(state.accountTransactions.every((item) => item.userId));
 });
 
+test("historical successful recharge fixture has a matching record ledger and balance", () => {
+  const state = createPrototypeState();
+  const order = state.rechargeOrders.find((item) => item.status === "SUCCESS");
+  const record = state.rechargeRecords.find(
+    (item) => item.referenceOrderId === order.id,
+  );
+  const transactions = state.accountTransactions.filter(
+    (item) => item.type === "RECHARGE" && item.referenceNo === order.rechargeNo,
+  );
+
+  assert.ok(record);
+  assert.equal(record.userId, order.userId);
+  assert.equal(record.amount, order.receivedAmount);
+  assert.equal(record.rechargeNo, order.rechargeNo);
+  assert.equal(record.txHash, order.txHash);
+  assert.equal(transactions.length, 1);
+  assert.equal(transactions[0].userId, order.userId);
+  assert.equal(transactions[0].amount, order.receivedAmount);
+  assert.equal(getUserById(state, order.userId).balance, order.receivedAmount);
+});
+
 test("prototype state exposes exactly one user per rental identity plus demo", () => {
   const state = createPrototypeState();
   const rentalUserIds = new Set(state.rentals.map((item) => item.userId));
@@ -131,6 +152,7 @@ test("admin debit decreases only the cloned balance", () => {
 
 test("admin debit rejects a resulting negative balance without mutation", () => {
   const state = createPrototypeState();
+  const transactionCount = state.accountTransactions.length;
 
   assert.throws(
     () => adjustUserBalance(state, CLIENT_USER_ID, {
@@ -143,11 +165,12 @@ test("admin debit rejects a resulting negative balance without mutation", () => 
     /余额不足/,
   );
   assert.equal(getUserById(state, CLIENT_USER_ID).balance, 0);
-  assert.equal(state.accountTransactions.length, 0);
+  assert.equal(state.accountTransactions.length, transactionCount);
 });
 
 test("admin debit requires a reason and sufficient balance", () => {
   const state = createPrototypeState();
+  const transactionCount = state.accountTransactions.length;
 
   assert.throws(
     () => adjustUserBalance(state, CLIENT_USER_ID, {
@@ -170,7 +193,7 @@ test("admin debit requires a reason and sufficient balance", () => {
     /余额不足/,
   );
   assert.equal(getUserById(state, CLIENT_USER_ID).balance, 0);
-  assert.equal(state.accountTransactions.length, 0);
+  assert.equal(state.accountTransactions.length, transactionCount);
 });
 
 test("recharge creates a success record and matching income transaction", () => {
@@ -209,6 +232,12 @@ test("TRC20 recharge stores order references and remains idempotent", () => {
 
   const first = rechargeUserBalance(state, CLIENT_USER_ID, input);
   const second = rechargeUserBalance(first, CLIENT_USER_ID, input);
+  const record = second.rechargeRecords.find(
+    (item) => item.referenceOrderId === input.referenceOrderId,
+  );
+  const transaction = second.accountTransactions.find(
+    (item) => item.referenceNo === input.rechargeNo,
+  );
 
   assert.throws(
     () => rechargeUserBalance(first, CLIENT_USER_ID, {
@@ -221,13 +250,13 @@ test("TRC20 recharge stores order references and remains idempotent", () => {
 
   assert.equal(getUserById(first, CLIENT_USER_ID).balance, 100.01);
   assert.equal(getUserById(second, CLIENT_USER_ID).balance, 100.01);
-  assert.equal(second.rechargeRecords.length, 1);
+  assert.equal(second.rechargeRecords.length, state.rechargeRecords.length + 1);
   assert.deepEqual(
     {
-      rechargeNo: second.rechargeRecords[0].rechargeNo,
-      referenceOrderId: second.rechargeRecords[0].referenceOrderId,
-      txHash: second.rechargeRecords[0].txHash,
-      referenceNo: second.accountTransactions[0].referenceNo,
+      rechargeNo: record.rechargeNo,
+      referenceOrderId: record.referenceOrderId,
+      txHash: record.txHash,
+      referenceNo: transaction.referenceNo,
     },
     {
       rechargeNo: input.rechargeNo,
@@ -235,6 +264,81 @@ test("TRC20 recharge stores order references and remains idempotent", () => {
       txHash: input.txHash,
       referenceNo: input.rechargeNo,
     },
+  );
+});
+
+test("TRC20 idempotency rejects records with missing ledger or inconsistent balance", () => {
+  const input = {
+    amount: 100.01,
+    method: "TRC20",
+    rechargeNo: "GYRECH202607300825400002",
+    referenceOrderId: 2,
+    txHash: "0xmock-partial-trc20",
+    nowIso: "2026-07-30T08:26:10Z",
+  };
+  const complete = rechargeUserBalance(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    input,
+  );
+  const missingLedger = structuredClone(complete);
+  missingLedger.accountTransactions = missingLedger.accountTransactions.filter(
+    (item) => item.referenceNo !== input.rechargeNo,
+  );
+  const wrongBalance = structuredClone(complete);
+  getUserById(wrongBalance, CLIENT_USER_ID).balance = 0;
+  const missingHash = structuredClone(complete);
+  delete missingHash.rechargeRecords.find(
+    (item) => item.referenceOrderId === input.referenceOrderId,
+  ).txHash;
+  const duplicateRecord = structuredClone(complete);
+  duplicateRecord.rechargeRecords.push({
+    ...duplicateRecord.rechargeRecords.find(
+      (item) => item.referenceOrderId === input.referenceOrderId,
+    ),
+    id: 99,
+  });
+  const duplicateReferenceTransaction = structuredClone(complete);
+  const currentBalance = getUserById(
+    duplicateReferenceTransaction,
+    CLIENT_USER_ID,
+  ).balance;
+  duplicateReferenceTransaction.accountTransactions.push({
+    id: 99,
+    userId: CLIENT_USER_ID,
+    type: "BALANCE_PAYMENT",
+    amount: 0,
+    beforeBalance: currentBalance,
+    afterBalance: currentBalance,
+    reason: "冲突引用",
+    operator: "Telegram Bot",
+    referenceNo: input.rechargeNo,
+    createdAt: "2026-07-30T08:26:20Z",
+  });
+
+  assert.throws(
+    () => rechargeUserBalance(missingLedger, CLIENT_USER_ID, input),
+    /充值记录副作用不一致/,
+  );
+  assert.throws(
+    () => rechargeUserBalance(wrongBalance, CLIENT_USER_ID, input),
+    /充值记录副作用不一致/,
+  );
+  assert.throws(
+    () => rechargeUserBalance(missingHash, CLIENT_USER_ID, input),
+    /充值订单已存在且信息不匹配/,
+  );
+  assert.throws(
+    () => rechargeUserBalance(duplicateRecord, CLIENT_USER_ID, input),
+    /充值记录副作用不一致/,
+  );
+  assert.throws(
+    () => rechargeUserBalance(
+      duplicateReferenceTransaction,
+      CLIENT_USER_ID,
+      input,
+    ),
+    /充值记录副作用不一致/,
   );
 });
 
@@ -272,13 +376,14 @@ test("balance payment decreases balance and creates a signed payment transaction
 
 test("zero-value balance payment appends an unchanged ledger transaction", () => {
   const state = createPrototypeState();
+  const transactionCount = state.accountTransactions.length;
   const result = chargeUserBalance(state, CLIENT_USER_ID, {
     amount: 0,
     referenceNo: "GYRENT202607300000",
     nowIso: "2026-07-30T09:05:00Z",
   });
 
-  assert.equal(state.accountTransactions.length, 0);
+  assert.equal(state.accountTransactions.length, transactionCount);
   assert.deepEqual(
     {
       type: result.accountTransactions.at(-1).type,

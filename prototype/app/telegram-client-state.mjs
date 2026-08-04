@@ -73,6 +73,18 @@ function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+function hasCentPrecision(value) {
+  return isFiniteNumber(value) && Number.isInteger(value * 100);
+}
+
+function normalizeTxHash(value) {
+  return (value ?? "").trim().toLocaleLowerCase();
+}
+
+function isNormalizedTxHash(value) {
+  return isNonEmptyString(value) && value === normalizeTxHash(value);
+}
+
 function isTimestamp(value) {
   return isNonEmptyString(value) && Number.isFinite(Date.parse(value));
 }
@@ -92,6 +104,11 @@ function isNullableId(value) {
 
 function everyRow(collection, validator) {
   return Array.isArray(collection) && collection.every(validator);
+}
+
+function hasUniqueValues(collection, selector) {
+  const values = collection.map(selector);
+  return new Set(values).size === values.length;
 }
 
 function isNumberRow(row) {
@@ -155,16 +172,20 @@ function isRechargeRow(row) {
     isId(row.id) &&
     isNonEmptyString(row.userId) &&
     isNonEmptyString(row.rechargeNo) &&
-    isFiniteNumber(row.amount) &&
+    hasCentPrecision(row.amount) &&
     row.amount > 0 &&
     ["MOCK", "TRC20"].includes(row.method) &&
     row.status === "SUCCESS" &&
     isTimestamp(row.createdAt) &&
     (
-      row.method === "MOCK" ||
+      (
+        row.method === "MOCK" &&
+        row.referenceOrderId === undefined &&
+        row.txHash === undefined
+      ) ||
       (
         isId(row.referenceOrderId) &&
-        isNonEmptyString(row.txHash)
+        isNormalizedTxHash(row.txHash)
       )
     );
 }
@@ -216,9 +237,10 @@ function isRechargeOrderRow(row) {
     Number.isInteger(row.baseAmount) &&
     row.baseAmount > 0 &&
     isFiniteNumber(row.decimalSuffix) &&
-    row.decimalSuffix >= 0.01 &&
-    row.decimalSuffix <= 0.99 &&
-    isFiniteNumber(row.payableAmount) &&
+    Number.isInteger(row.decimalSuffix * 100) &&
+    row.decimalSuffix * 100 >= 1 &&
+    row.decimalSuffix * 100 <= 99 &&
+    hasCentPrecision(row.payableAmount) &&
     row.payableAmount ===
       Math.round((row.baseAmount + row.decimalSuffix) * 100) / 100 &&
     (row.receivedAmount === null || (
@@ -233,14 +255,173 @@ function isRechargeOrderRow(row) {
       "EXPIRED",
       "CANCELLED",
     ].includes(row.status) &&
-    (row.txHash === null || isNonEmptyString(row.txHash)) &&
+    (row.txHash === null || isNormalizedTxHash(row.txHash)) &&
     (row.reviewReason === null || isNonEmptyString(row.reviewReason)) &&
     isTimestamp(row.createdAt) &&
     isTimestamp(row.expiresAt) &&
     isNullableTimestamp(row.detectedAt) &&
     isNullableTimestamp(row.confirmedAt) &&
     isNullableTimestamp(row.cancelledAt) &&
-    isNullableTimestamp(row.reviewedAt);
+    isNullableTimestamp(row.reviewedAt) &&
+    isRechargeOrderStatusMatrixValid(row);
+}
+
+function hasEmptyDetectionFields(row) {
+  return row.receivedAmount === null &&
+    row.txHash === null &&
+    row.detectedAt === null;
+}
+
+function hasNoTerminalFields(row) {
+  return row.confirmedAt === null &&
+    row.cancelledAt === null &&
+    row.reviewReason === null &&
+    row.reviewedAt === null;
+}
+
+function hasExactDetectedPayment(row) {
+  return hasCentPrecision(row.receivedAmount) &&
+    row.receivedAmount === row.payableAmount &&
+    isNormalizedTxHash(row.txHash) &&
+    isTimestamp(row.detectedAt);
+}
+
+function isRechargeOrderStatusMatrixValid(row) {
+  if (row.status === "PENDING") {
+    return hasEmptyDetectionFields(row) && hasNoTerminalFields(row);
+  }
+  if (["DETECTED", "CONFIRMING"].includes(row.status)) {
+    return hasExactDetectedPayment(row) && hasNoTerminalFields(row);
+  }
+  if (row.status === "SUCCESS") {
+    return hasExactDetectedPayment(row) &&
+      isTimestamp(row.confirmedAt) &&
+      row.cancelledAt === null &&
+      row.reviewReason === null &&
+      row.reviewedAt === null;
+  }
+  if (row.status === "REVIEW") {
+    const hasNoDetection = hasEmptyDetectionFields(row);
+    const hasCompleteDetection =
+      isFiniteNumber(row.receivedAmount) &&
+      row.receivedAmount > 0 &&
+      isNormalizedTxHash(row.txHash) &&
+      isTimestamp(row.detectedAt);
+    return (hasNoDetection || hasCompleteDetection) &&
+      isNonEmptyString(row.reviewReason) &&
+      isTimestamp(row.reviewedAt) &&
+      row.confirmedAt === null &&
+      row.cancelledAt === null;
+  }
+  if (row.status === "EXPIRED") {
+    return hasEmptyDetectionFields(row) && hasNoTerminalFields(row);
+  }
+  if (row.status === "CANCELLED") {
+    return hasEmptyDetectionFields(row) &&
+      isTimestamp(row.cancelledAt) &&
+      row.confirmedAt === null &&
+      row.reviewReason === null &&
+      row.reviewedAt === null;
+  }
+  return false;
+}
+
+function hasValidRechargeCollections(business) {
+  const orders = business.rechargeOrders;
+  const records = business.rechargeRecords;
+  const activeOrders = orders.filter((order) =>
+    ["PENDING", "DETECTED", "CONFIRMING"].includes(order.status)
+  );
+  const orderHashes = orders.filter((order) => order.txHash !== null);
+  const recordHashes = records.filter((record) => record.txHash !== undefined);
+  if (
+    !hasUniqueValues(orders, (order) => order.id) ||
+    !hasUniqueValues(orders, (order) => order.rechargeNo) ||
+    !hasUniqueValues(records, (record) => record.id) ||
+    !hasUniqueValues(records, (record) => record.rechargeNo) ||
+    !hasUniqueValues(business.accountTransactions, (row) => row.id) ||
+    !hasUniqueValues(orderHashes, (order) => normalizeTxHash(order.txHash)) ||
+    !hasUniqueValues(recordHashes, (record) => normalizeTxHash(record.txHash)) ||
+    !hasUniqueValues(activeOrders, (order) => order.userId) ||
+    !hasUniqueValues(
+      activeOrders,
+      (order) => `${order.baseAmount}:${order.decimalSuffix * 100}`,
+    ) ||
+    orders.some(
+      (order) =>
+        order.baseAmount < business.rechargeSettings.minBaseAmount ||
+        order.baseAmount > business.rechargeSettings.maxBaseAmount,
+    )
+  ) {
+    return false;
+  }
+
+  const trc20Records = records.filter((record) => record.method === "TRC20");
+  for (const record of trc20Records) {
+    const matchingOrders = orders.filter(
+      (order) => order.id === record.referenceOrderId,
+    );
+    if (matchingOrders.length !== 1) return false;
+    const order = matchingOrders[0];
+    if (
+      order.status !== "SUCCESS" ||
+      order.userId !== record.userId ||
+      order.receivedAmount !== record.amount ||
+      order.rechargeNo !== record.rechargeNo ||
+      normalizeTxHash(order.txHash) !== normalizeTxHash(record.txHash)
+    ) {
+      return false;
+    }
+    const sameHashOrders = orders.filter(
+      (item) =>
+        item.txHash !== null &&
+        normalizeTxHash(item.txHash) === normalizeTxHash(record.txHash),
+    );
+    if (sameHashOrders.length !== 1 || sameHashOrders[0].id !== order.id) {
+      return false;
+    }
+    const matchingTransactions = business.accountTransactions.filter(
+      (transaction) =>
+        transaction.referenceNo === record.rechargeNo,
+    );
+    if (
+      matchingTransactions.length !== 1 ||
+      matchingTransactions[0].type !== "RECHARGE" ||
+      matchingTransactions[0].userId !== record.userId ||
+      matchingTransactions[0].amount !== record.amount
+    ) {
+      return false;
+    }
+  }
+  for (const order of orders.filter((item) => item.status === "SUCCESS")) {
+    if (
+      trc20Records.filter((record) => record.referenceOrderId === order.id)
+        .length !== 1
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasConsistentAccountBalances(business) {
+  for (const user of business.users) {
+    let balance = 0;
+    for (const transaction of business.accountTransactions.filter(
+      (item) => item.userId === user.userId,
+    )) {
+      if (
+        transaction.beforeBalance !== balance ||
+        transaction.afterBalance !==
+          transaction.beforeBalance + transaction.amount
+      ) {
+        return false;
+      }
+      balance = transaction.afterBalance;
+    }
+    if (user.balance !== balance) return false;
+  }
+  return true;
 }
 
 function isValidBusinessState(business) {
@@ -254,6 +435,8 @@ function isValidBusinessState(business) {
   if (!everyRow(business.assetPurchaseRecords, isAssetPurchaseRow)) return false;
   if (!isRechargeSettings(business.rechargeSettings)) return false;
   if (!everyRow(business.rechargeOrders, isRechargeOrderRow)) return false;
+  if (!hasValidRechargeCollections(business)) return false;
+  if (!hasConsistentAccountBalances(business)) return false;
 
   const userIds = new Set(business.users.map((user) => user.userId));
   const demoUser = business.users.find((user) => user.userId === CLIENT_USER_ID);

@@ -23,6 +23,106 @@ import {
   serializePrototype,
 } from "../app/telegram-client-state.mjs";
 
+function assertVersionThreeMutationRejected(mutate, label) {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const persisted = JSON.parse(
+    serializePrototype(fallbackBusiness, fallbackClient),
+  );
+  mutate(persisted.business, persisted.client);
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(persisted),
+    fallbackBusiness,
+    fallbackClient,
+  );
+  assert.deepEqual(restored.business, fallbackBusiness, label);
+  assert.deepEqual(restored.client, fallbackClient, label);
+}
+
+function pendingRechargeOrder(template, overrides) {
+  return {
+    ...template,
+    status: "PENDING",
+    receivedAmount: null,
+    txHash: null,
+    reviewReason: null,
+    detectedAt: null,
+    confirmedAt: null,
+    cancelledAt: null,
+    reviewedAt: null,
+    ...overrides,
+  };
+}
+
+function reviewRechargeOrder(template, overrides) {
+  return {
+    ...template,
+    status: "REVIEW",
+    receivedAmount: 50,
+    txHash: "0xreview-default",
+    reviewReason: "人工复核",
+    detectedAt: "2026-07-30T08:26:00Z",
+    confirmedAt: null,
+    cancelledAt: null,
+    reviewedAt: "2026-07-30T08:26:10Z",
+    ...overrides,
+  };
+}
+
+function detectedRechargeOrder(template, overrides) {
+  return {
+    ...pendingRechargeOrder(template, overrides),
+    status: overrides.status ?? "DETECTED",
+    receivedAmount: overrides.payableAmount,
+    txHash: overrides.txHash ?? "0xdetected-default",
+    detectedAt: "2026-07-30T08:26:00Z",
+    ...overrides,
+  };
+}
+
+function appendSecondSuccessRecharge(business) {
+  const template = business.rechargeOrders[0];
+  const user = business.users[2];
+  const order = detectedRechargeOrder(template, {
+    id: 2,
+    rechargeNo: "GYRECH-SUCCESS-2",
+    userId: user.userId,
+    baseAmount: 100,
+    decimalSuffix: 0.01,
+    payableAmount: 100.01,
+    status: "SUCCESS",
+    txHash: "0xsuccess-second",
+    confirmedAt: "2026-07-30T08:26:10Z",
+  });
+  business.rechargeOrders.push(order);
+  business.rechargeRecords.push({
+    id: 2,
+    userId: user.userId,
+    rechargeNo: order.rechargeNo,
+    amount: order.receivedAmount,
+    method: "TRC20",
+    status: "SUCCESS",
+    referenceOrderId: order.id,
+    txHash: order.txHash,
+    createdAt: order.confirmedAt,
+  });
+  business.accountTransactions.push({
+    id: 2,
+    userId: user.userId,
+    type: "RECHARGE",
+    amount: order.receivedAmount,
+    beforeBalance: 0,
+    afterBalance: order.receivedAmount,
+    reason: "TRC20充值",
+    operator: "Telegram Bot",
+    referenceNo: order.rechargeNo,
+    createdAt: order.confirmedAt,
+  });
+  user.balance = order.receivedAmount;
+  return order;
+}
+
 test("client state starts at home without a duplicate balance", () => {
   const client = createTelegramClientState();
 
@@ -215,6 +315,351 @@ test("version 3 persistence rejects malformed recharge settings and order rows",
     );
     assert.deepEqual(restored.business, fallbackBusiness);
     assert.deepEqual(restored.client, fallbackClient);
+  }
+});
+
+test("version 3 persistence rejects recharge collection invariant violations", () => {
+  const cases = [
+    ["base amount below settings", (business) => {
+      business.rechargeOrders.push(pendingRechargeOrder(
+        business.rechargeOrders[0],
+        {
+          id: 2,
+          rechargeNo: "GYRECH-PENDING-2",
+          userId: business.users[2].userId,
+          baseAmount: 9,
+          decimalSuffix: 0.01,
+          payableAmount: 9.01,
+        },
+      ));
+    }],
+    ["suffix is not an integer cent", (business) => {
+      business.rechargeOrders.push(pendingRechargeOrder(
+        business.rechargeOrders[0],
+        {
+          id: 2,
+          rechargeNo: "GYRECH-PENDING-2",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.011,
+          payableAmount: 100.01,
+        },
+      ));
+    }],
+    ["same user has multiple active orders", (business) => {
+      const template = business.rechargeOrders[0];
+      business.rechargeOrders.push(
+        pendingRechargeOrder(template, {
+          id: 2,
+          rechargeNo: "GYRECH-PENDING-2",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+        }),
+        pendingRechargeOrder(template, {
+          id: 3,
+          rechargeNo: "GYRECH-PENDING-3",
+          userId: business.users[2].userId,
+          baseAmount: 200,
+          decimalSuffix: 0.01,
+          payableAmount: 200.01,
+        }),
+      );
+    }],
+    ["active orders reuse one base and suffix", (business) => {
+      const template = business.rechargeOrders[0];
+      business.rechargeOrders.push(
+        pendingRechargeOrder(template, {
+          id: 2,
+          rechargeNo: "GYRECH-PENDING-2",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+        }),
+        pendingRechargeOrder(template, {
+          id: 3,
+          rechargeNo: "GYRECH-PENDING-3",
+          userId: business.users[3].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+        }),
+      );
+    }],
+    ["duplicate recharge order id", (business) => {
+      const template = business.rechargeOrders[0];
+      business.rechargeOrders.push(
+        pendingRechargeOrder(template, {
+          id: 2,
+          rechargeNo: "GYRECH-PENDING-2",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+        }),
+        pendingRechargeOrder(template, {
+          id: 2,
+          rechargeNo: "GYRECH-PENDING-3",
+          userId: business.users[3].userId,
+          baseAmount: 200,
+          decimalSuffix: 0.01,
+          payableAmount: 200.01,
+        }),
+      );
+    }],
+    ["duplicate recharge order number", (business) => {
+      const template = business.rechargeOrders[0];
+      business.rechargeOrders.push(
+        pendingRechargeOrder(template, {
+          id: 2,
+          rechargeNo: "GYRECH-PENDING-DUP",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+        }),
+        pendingRechargeOrder(template, {
+          id: 3,
+          rechargeNo: "GYRECH-PENDING-DUP",
+          userId: business.users[3].userId,
+          baseAmount: 200,
+          decimalSuffix: 0.01,
+          payableAmount: 200.01,
+        }),
+      );
+    }],
+    ["duplicate normalized order transaction hash", (business) => {
+      const template = business.rechargeOrders[0];
+      business.rechargeOrders.push(
+        reviewRechargeOrder(template, {
+          id: 2,
+          rechargeNo: "GYRECH-REVIEW-2",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+          txHash: "0xdup",
+        }),
+        reviewRechargeOrder(template, {
+          id: 3,
+          rechargeNo: "GYRECH-REVIEW-3",
+          userId: business.users[3].userId,
+          baseAmount: 200,
+          decimalSuffix: 0.01,
+          payableAmount: 200.01,
+          txHash: "0xdup",
+        }),
+      );
+    }],
+    ["duplicate recharge record id", (business) => {
+      business.rechargeRecords.push({
+        id: business.rechargeRecords[0].id,
+        userId: CLIENT_USER_ID,
+        rechargeNo: "GYRECH-MOCK-2",
+        amount: 10,
+        method: "MOCK",
+        status: "SUCCESS",
+        createdAt: "2026-07-30T08:00:00Z",
+      });
+    }],
+    ["duplicate recharge record number", (business) => {
+      business.rechargeRecords.push({
+        id: 2,
+        userId: CLIENT_USER_ID,
+        rechargeNo: business.rechargeRecords[0].rechargeNo,
+        amount: 10,
+        method: "MOCK",
+        status: "SUCCESS",
+        createdAt: "2026-07-30T08:00:00Z",
+      });
+    }],
+  ];
+
+  for (const [label, mutate] of cases) {
+    assertVersionThreeMutationRejected(mutate, label);
+  }
+});
+
+test("version 3 persistence enforces the recharge order status field matrix", () => {
+  const cases = [
+    ["pending carries detection fields", (business) => {
+      business.rechargeOrders.push({
+        ...pendingRechargeOrder(business.rechargeOrders[0], {
+          id: 2,
+          rechargeNo: "GYRECH-PENDING-INVALID",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+        }),
+        receivedAmount: 100.01,
+        txHash: "0xpending-invalid",
+        detectedAt: "2026-07-30T08:26:00Z",
+      });
+    }],
+    ["detected is missing detectedAt", (business) => {
+      business.rechargeOrders.push(detectedRechargeOrder(
+        business.rechargeOrders[0],
+        {
+          id: 2,
+          rechargeNo: "GYRECH-DETECTED-INVALID",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+          detectedAt: null,
+        },
+      ));
+    }],
+    ["confirming amount does not match", (business) => {
+      business.rechargeOrders.push(detectedRechargeOrder(
+        business.rechargeOrders[0],
+        {
+          id: 2,
+          rechargeNo: "GYRECH-CONFIRMING-INVALID",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+          status: "CONFIRMING",
+          receivedAmount: 100,
+        },
+      ));
+    }],
+    ["success is missing confirmedAt", (business) => {
+      const order = appendSecondSuccessRecharge(business);
+      order.confirmedAt = null;
+    }],
+    ["review is missing reason and reviewedAt", (business) => {
+      business.rechargeOrders.push(reviewRechargeOrder(
+        business.rechargeOrders[0],
+        {
+          id: 2,
+          rechargeNo: "GYRECH-REVIEW-INVALID",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+          reviewReason: null,
+          reviewedAt: null,
+        },
+      ));
+    }],
+    ["expired carries success terminal fields", (business) => {
+      business.rechargeOrders.push({
+        ...pendingRechargeOrder(business.rechargeOrders[0], {
+          id: 2,
+          rechargeNo: "GYRECH-EXPIRED-INVALID",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+          status: "EXPIRED",
+        }),
+        confirmedAt: "2026-07-30T08:26:10Z",
+      });
+    }],
+    ["cancelled is missing cancellation", (business) => {
+      business.rechargeOrders.push(pendingRechargeOrder(
+        business.rechargeOrders[0],
+        {
+          id: 2,
+          rechargeNo: "GYRECH-CANCELLED-INVALID",
+          userId: business.users[2].userId,
+          baseAmount: 100,
+          decimalSuffix: 0.01,
+          payableAmount: 100.01,
+          status: "CANCELLED",
+          cancelledAt: null,
+        },
+      ));
+    }],
+  ];
+
+  for (const [label, mutate] of cases) {
+    assertVersionThreeMutationRejected(mutate, label);
+  }
+});
+
+test("version 3 persistence rejects inconsistent TRC20 success side effects", () => {
+  const cases = [
+    ["success order has no record", (business) => {
+      business.rechargeRecords = [];
+    }],
+    ["record references no order", (business) => {
+      business.rechargeRecords[0].referenceOrderId = 999;
+    }],
+    ["record references a non-success order", (business) => {
+      const order = business.rechargeOrders[0];
+      order.status = "REVIEW";
+      order.reviewReason = "人工复核";
+      order.reviewedAt = "2026-07-29T09:02:00Z";
+      order.confirmedAt = null;
+    }],
+    ["record user differs from order", (business) => {
+      business.rechargeRecords[0].userId = CLIENT_USER_ID;
+    }],
+    ["record amount differs from order", (business) => {
+      business.rechargeRecords[0].amount = 200.02;
+    }],
+    ["record number differs from order", (business) => {
+      business.rechargeRecords[0].rechargeNo = "GYRECH-MISMATCH";
+    }],
+    ["record hash differs from order", (business) => {
+      business.rechargeRecords[0].txHash = "0xdifferent-hash";
+    }],
+    ["another logical order reuses a record hash", (business) => {
+      const template = business.rechargeOrders[0];
+      business.rechargeOrders.push(reviewRechargeOrder(template, {
+        id: 2,
+        rechargeNo: "GYRECH-REVIEW-CROSS-HASH",
+        userId: business.users[2].userId,
+        baseAmount: 100,
+        decimalSuffix: 0.01,
+        payableAmount: 100.01,
+        txHash: business.rechargeRecords[0].txHash,
+      }));
+    }],
+    ["success record has no ledger", (business) => {
+      business.accountTransactions = [];
+    }],
+    ["success record has duplicate ledgers", (business) => {
+      business.accountTransactions.push({
+        ...business.accountTransactions[0],
+        id: 2,
+      });
+    }],
+    ["success reference is reused by another transaction", (business) => {
+      const transaction = business.accountTransactions[0];
+      business.accountTransactions.push({
+        ...transaction,
+        id: 2,
+        type: "BALANCE_PAYMENT",
+        amount: 0,
+        beforeBalance: transaction.afterBalance,
+        afterBalance: transaction.afterBalance,
+      });
+    }],
+    ["ledger user differs from record", (business) => {
+      business.accountTransactions[0].userId = CLIENT_USER_ID;
+    }],
+    ["ledger amount differs from record", (business) => {
+      business.accountTransactions[0].amount = 200.02;
+      business.accountTransactions[0].afterBalance = 200.02;
+    }],
+    ["ledger reference differs from record", (business) => {
+      business.accountTransactions[0].referenceNo = "GYRECH-MISMATCH";
+    }],
+    ["user balance differs from ledger", (business) => {
+      const order = business.rechargeOrders[0];
+      business.users.find((user) => user.userId === order.userId).balance = 0;
+    }],
+  ];
+
+  for (const [label, mutate] of cases) {
+    assertVersionThreeMutationRejected(mutate, label);
   }
 });
 
@@ -505,8 +950,9 @@ test("balance payment rejects an insufficient balance", () => {
 });
 
 test("balance payment rejects an order owned by another user", () => {
+  const initial = createPrototypeState();
   const business = rechargeClientBalance(
-    createPrototypeState(),
+    initial,
     100,
     "2026-07-30T08:25:40Z",
   );
@@ -524,7 +970,10 @@ test("balance payment rejects an order owned by another user", () => {
     /无权支付/,
   );
   assert.equal(getUserById(business, CLIENT_USER_ID).balance, 100);
-  assert.equal(business.accountTransactions.length, 1);
+  assert.equal(
+    business.accountTransactions.length,
+    initial.accountTransactions.length + 1,
+  );
 });
 
 test("fully discounted balance payment records a zero-value ledger row", () => {

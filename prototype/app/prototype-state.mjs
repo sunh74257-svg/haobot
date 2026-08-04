@@ -14,7 +14,7 @@ const rechargeOrderFixtures = [
   {
     id: 1,
     rechargeNo: "GYRECH202607290900000001",
-    userId: "TG88800001",
+    userId: "TG82075421",
     baseAmount: 200,
     decimalSuffix: 0.01,
     payableAmount: 200.01,
@@ -79,6 +79,36 @@ export function createPrototypeState() {
         ?.name ?? `${item.durationDays}天套餐`,
   }));
   const userAccountFixtures = createUserAccountFixtures(rentals);
+  const successfulRechargeOrder = rechargeOrderFixtures.find(
+    (order) => order.status === "SUCCESS",
+  );
+  const successfulRechargeUser = userAccountFixtures.users.find(
+    (user) => user.userId === successfulRechargeOrder.userId,
+  );
+  successfulRechargeUser.balance = successfulRechargeOrder.receivedAmount;
+  userAccountFixtures.rechargeRecords.push({
+    id: 1,
+    userId: successfulRechargeOrder.userId,
+    rechargeNo: successfulRechargeOrder.rechargeNo,
+    amount: successfulRechargeOrder.receivedAmount,
+    method: "TRC20",
+    status: "SUCCESS",
+    referenceOrderId: successfulRechargeOrder.id,
+    txHash: successfulRechargeOrder.txHash,
+    createdAt: successfulRechargeOrder.confirmedAt,
+  });
+  userAccountFixtures.accountTransactions.push({
+    id: 1,
+    userId: successfulRechargeOrder.userId,
+    type: "RECHARGE",
+    amount: successfulRechargeOrder.receivedAmount,
+    beforeBalance: 0,
+    afterBalance: successfulRechargeOrder.receivedAmount,
+    reason: "TRC20充值",
+    operator: "Telegram Bot",
+    referenceNo: successfulRechargeOrder.rechargeNo,
+    createdAt: successfulRechargeOrder.confirmedAt,
+  });
   return structuredClone({
     now: now.toISOString(),
     numbers: numberFixtures.map((item) => ({

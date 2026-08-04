@@ -10,6 +10,18 @@ function roundMoney(value) {
   return Math.round(value * 100) / 100;
 }
 
+function normalizeTxHash(value) {
+  return (value ?? "").trim().toLocaleLowerCase();
+}
+
+function hasCentPrecision(value) {
+  return Number.isInteger(value * 100);
+}
+
+function utcDate(value) {
+  return new Date(value).toISOString().slice(0, 10);
+}
+
 function compactUtc(value) {
   return new Date(value).toISOString().replace(/\D/g, "").slice(0, 14);
 }
@@ -104,6 +116,8 @@ function applyReview(order, reason, nowIso) {
   order.status = "REVIEW";
   order.reviewReason = reason;
   order.reviewedAt = nowIso;
+  order.confirmedAt = null;
+  order.cancelledAt = null;
 }
 
 export function detectRechargeOrder(
@@ -113,13 +127,16 @@ export function detectRechargeOrder(
   txHash,
   nowIso,
 ) {
-  const normalizedTxHash = (txHash ?? "").trim().toLocaleLowerCase();
+  const normalizedTxHash = normalizeTxHash(txHash);
   if (!normalizedTxHash) throw new Error("交易哈希不能为空");
   if (
     state.rechargeOrders.some(
       (order) =>
-        order.txHash?.toLocaleLowerCase() === normalizedTxHash &&
+        normalizeTxHash(order.txHash) === normalizedTxHash &&
         order.id !== orderId,
+    ) ||
+    state.rechargeRecords.some(
+      (record) => normalizeTxHash(record.txHash) === normalizedTxHash,
     )
   ) {
     throw new Error("交易哈希已存在");
@@ -137,7 +154,7 @@ export function detectRechargeOrder(
   if (!["PENDING", "EXPIRED"].includes(order.status)) {
     throw new Error("充值订单状态无效");
   }
-  order.receivedAmount = roundMoney(receivedAmount);
+  order.receivedAmount = receivedAmount;
   order.txHash = normalizedTxHash;
   order.detectedAt = nowIso;
 
@@ -146,7 +163,10 @@ export function detectRechargeOrder(
     applyReview(order, "订单已过期", nowIso);
   } else if (!user || user.status !== "ACTIVE") {
     applyReview(order, "账户已冻结", nowIso);
-  } else if (order.receivedAmount !== order.payableAmount) {
+  } else if (
+    !hasCentPrecision(order.receivedAmount) ||
+    order.receivedAmount !== order.payableAmount
+  ) {
     applyReview(order, "到账金额不匹配", nowIso);
   } else {
     order.status = "DETECTED";
@@ -157,8 +177,8 @@ export function detectRechargeOrder(
 export function confirmRechargeOrder(state, orderId, nowIso) {
   const next = structuredClone(state);
   const order = requireOrder(next, orderId);
-  if (order.status === "SUCCESS") return next;
-  if (!["DETECTED", "CONFIRMING"].includes(order.status)) {
+  const wasSuccessful = order.status === "SUCCESS";
+  if (!["DETECTED", "CONFIRMING", "SUCCESS"].includes(order.status)) {
     throw new Error("充值订单状态无效");
   }
   if (
@@ -169,18 +189,29 @@ export function confirmRechargeOrder(state, orderId, nowIso) {
     throw new Error("充值订单数据无效");
   }
 
-  order.status = "CONFIRMING";
-  const funded = rechargeUserBalance(next, order.userId, {
-    amount: order.receivedAmount,
-    method: "TRC20",
-    rechargeNo: order.rechargeNo,
-    referenceOrderId: order.id,
-    txHash: order.txHash,
-    nowIso,
-  });
+  if (!wasSuccessful) order.status = "CONFIRMING";
+  let funded;
+  try {
+    funded = rechargeUserBalance(next, order.userId, {
+      amount: order.receivedAmount,
+      method: "TRC20",
+      rechargeNo: order.rechargeNo,
+      referenceOrderId: order.id,
+      txHash: order.txHash,
+      nowIso,
+    });
+  } catch (error) {
+    if (error?.code === "RECHARGE_EFFECTS_INCONSISTENT") {
+      applyReview(order, error.message, nowIso);
+      return next;
+    }
+    throw error;
+  }
   const confirmedOrder = requireOrder(funded, orderId);
-  confirmedOrder.status = "SUCCESS";
-  confirmedOrder.confirmedAt = nowIso;
+  if (!wasSuccessful) {
+    confirmedOrder.status = "SUCCESS";
+    confirmedOrder.confirmedAt = nowIso;
+  }
   return funded;
 }
 
@@ -206,7 +237,7 @@ export function markRechargeOrderReview(state, orderId, reason, nowIso) {
 }
 
 export function getRechargeOrderMetrics(state, nowIso) {
-  const today = nowIso.slice(0, 10);
+  const today = utcDate(nowIso);
   return {
     pendingCount: state.rechargeOrders.filter((order) => order.status === "PENDING").length,
     confirmingCount: state.rechargeOrders.filter((order) =>
@@ -218,7 +249,7 @@ export function getRechargeOrderMetrics(state, nowIso) {
         .filter(
           (order) =>
             order.status === "SUCCESS" &&
-            order.confirmedAt?.slice(0, 10) === today,
+            order.confirmedAt && utcDate(order.confirmedAt) === today,
         )
         .reduce((sum, order) => sum + order.receivedAmount, 0),
     ),
