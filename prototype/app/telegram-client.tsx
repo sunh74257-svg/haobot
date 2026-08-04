@@ -976,10 +976,7 @@ export default function TelegramClientPrototype({
         ...userDetail,
         rechargeOrders: businessState.rechargeOrders
           .filter((item: any) => item.userId === clientState.userId)
-          .map((item: any) => ({
-            ...item,
-            network: businessState.rechargeSettings.network,
-          })),
+          .map((item: any) => ({ ...item })),
       }
     : null;
   const balance = currentUser?.balance ?? 0;

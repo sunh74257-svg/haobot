@@ -70,6 +70,66 @@ test("returns the existing active order instead of creating a second one", () =>
   assert.equal(second.state.rechargeOrders.length, first.state.rechargeOrders.length);
 });
 
+test("snapshots payment instructions and user evidence for each new order", () => {
+  const initial = createPrototypeState();
+  initial.rechargeSettings.receivingAddress = "TOldRechargeAddress";
+  initial.rechargeSettings.requiredConfirmations = 12;
+  const first = createRechargeOrder(
+    initial,
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  first.state.rechargeSettings.receivingAddress = "TNewRechargeAddress";
+  first.state.rechargeSettings.requiredConfirmations = 19;
+  const otherUser = first.state.users.find((user) => user.userId !== CLIENT_USER_ID);
+  const second = createRechargeOrder(
+    first.state,
+    otherUser.userId,
+    100,
+    "2026-07-30T08:26:40Z",
+  );
+
+  assert.deepEqual(
+    {
+      address: first.order.address,
+      network: first.order.network,
+      userName: first.order.userName,
+      confirmations: first.order.confirmations,
+    },
+    {
+      address: "TOldRechargeAddress",
+      network: "USDT-TRC20",
+      userName: "telegram_demo",
+      confirmations: 12,
+    },
+  );
+  assert.equal(second.order.address, "TNewRechargeAddress");
+  assert.equal(second.order.confirmations, 19);
+});
+
+test("creating after expiry releases the user's active order and decimal suffix", () => {
+  const first = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:00:00Z",
+  );
+  const second = createRechargeOrder(
+    first.state,
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:16:00Z",
+  );
+
+  assert.equal(second.created, true);
+  assert.equal(second.order.decimalSuffix, 0.01);
+  assert.equal(
+    second.state.rechargeOrders.find((order) => order.id === first.order.id).status,
+    "EXPIRED",
+  );
+});
+
 test("expires only overdue pending recharge orders", () => {
   const created = createRechargeOrder(
     createPrototypeState(),
@@ -376,6 +436,39 @@ test("successful confirmation credits the complete unique amount exactly once", 
   assert.equal(transaction.amount, 100.01);
   assert.deepEqual(second, first);
   assert.notEqual(second, first);
+});
+
+test("confirmation after account freeze enters review instead of escaping", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    "0xfrozen-after-detection",
+    "2026-07-30T08:26:00Z",
+  );
+  const frozen = setUserFrozen(
+    detected,
+    CLIENT_USER_ID,
+    true,
+    "2026-07-30T08:26:05Z",
+  );
+
+  const reviewed = confirmRechargeOrder(
+    frozen,
+    created.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+
+  const order = reviewed.rechargeOrders.find((row) => row.id === created.order.id);
+  assert.equal(order.status, "REVIEW");
+  assert.match(order.reviewReason, /账户已冻结/);
+  assert.equal(getUserById(reviewed, CLIENT_USER_ID).balance, 0);
 });
 
 test("100.01U recharge stays consistent from creation through backend confirmation", () => {

@@ -1,13 +1,17 @@
 import { createUserAccountFixtures } from "./user-account-state.mjs";
+import { expireRechargeOrders } from "./recharge-order-state.mjs";
 
 const now = new Date("2026-07-30T08:25:40Z");
 
 const rechargeSettingsFixture = {
-  network: "TRC20",
+  network: "USDT-TRC20",
   receivingAddress: "TMockHaobotRechargeAddress888888",
   minBaseAmount: 10,
   maxBaseAmount: 10000,
   expiryMinutes: 15,
+  decimalPrecision: 2,
+  requiredConfirmations: 12,
+  autoCredit: true,
 };
 
 const rechargeOrderFixtures = [
@@ -15,6 +19,10 @@ const rechargeOrderFixtures = [
     id: 1,
     rechargeNo: "GYRECH202607290900000001",
     userId: "TG82075421",
+    userName: "vast_0427",
+    network: "USDT-TRC20",
+    address: "TMockHaobotRechargeAddress888888",
+    confirmations: 12,
     baseAmount: 200,
     decimalSuffix: 0.01,
     payableAmount: 200.01,
@@ -347,7 +355,7 @@ export function synchronizeTimedState(state, nowIso) {
     }
   }
 
-  return next;
+  return expireRechargeOrders(next, nowIso);
 }
 
 export function getOverviewMetrics(state, nowIso) {

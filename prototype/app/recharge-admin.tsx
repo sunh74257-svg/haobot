@@ -21,6 +21,7 @@ type RechargePanelProps = {
   setState: SetBusinessState;
   setToast: (message: string) => void;
   nowIso: string;
+  onOpenUser?: (userId: string) => void;
 };
 
 type RechargeSettingsDraft = {
@@ -45,16 +46,19 @@ const statusLabel: Record<string, string> = {
   REVIEW: "人工复核",
 };
 
-export function RechargeOrdersPanel({ state, setState, setToast, nowIso }: RechargePanelProps) {
+export function RechargeOrdersPanel({ state, setState, setToast, nowIso, onOpenUser }: RechargePanelProps) {
   const [draftKeyword, setDraftKeyword] = useState("");
   const [draftStatus, setDraftStatus] = useState("");
-  const [filters, setFilters] = useState({ keyword: "", status: "" });
+  const [draftFromDate, setDraftFromDate] = useState("");
+  const [draftToDate, setDraftToDate] = useState("");
+  const [filters, setFilters] = useState({ keyword: "", status: "", fromIso: "", toIso: "" });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [selectedOrderId, setSelectedOrderId] = useState<string | number | null>(null);
   const [reviewOrderId, setReviewOrderId] = useState<string | number | null>(null);
   const [reviewReason, setReviewReason] = useState("");
   const [reviewError, setReviewError] = useState("");
+  const [actionError, setActionError] = useState("");
   const metrics = getRechargeOrderMetrics(state, nowIso);
   const filteredRows = filterRechargeOrders(state, filters) as RechargeOrder[];
   const pageData = paginateRows(filteredRows, page, pageSize) as {
@@ -85,9 +89,10 @@ export function RechargeOrdersPanel({ state, setState, setToast, nowIso }: Recha
           <div className="input-with-icon">
             <Search size={15} />
             <input
+              aria-label="充值订单关键词"
               value={draftKeyword}
               onChange={(event) => setDraftKeyword(event.target.value)}
-              placeholder="搜索订单号、UID 或交易哈希"
+              placeholder="搜索订单号、用户名、UID 或交易哈希"
             />
           </div>
           <select
@@ -100,17 +105,37 @@ export function RechargeOrdersPanel({ state, setState, setToast, nowIso }: Recha
               <option value={value} key={value}>{label}</option>
             ))}
           </select>
+          <input
+            aria-label="充值开始日期"
+            type="date"
+            value={draftFromDate}
+            onChange={(event) => setDraftFromDate(event.target.value)}
+          />
+          <input
+            aria-label="充值结束日期"
+            type="date"
+            value={draftToDate}
+            onChange={(event) => setDraftToDate(event.target.value)}
+          />
           <button className="primary-button" onClick={() => {
-            setFilters({ keyword: draftKeyword, status: draftStatus });
+            setFilters({
+              keyword: draftKeyword,
+              status: draftStatus,
+              fromIso: draftFromDate ? `${draftFromDate}T00:00:00.000Z` : "",
+              toIso: draftToDate ? `${draftToDate}T23:59:59.999Z` : "",
+            });
             setPage(1);
           }}><Search size={15} /> 查询</button>
           <button className="plain-button" onClick={() => {
             setDraftKeyword("");
             setDraftStatus("");
-            setFilters({ keyword: "", status: "" });
+            setDraftFromDate("");
+            setDraftToDate("");
+            setFilters({ keyword: "", status: "", fromIso: "", toIso: "" });
             setPage(1);
           }}>重置</button>
         </div>
+        {actionError && <div className="user-dialog-error">{actionError}</div>}
       </section>
       <section className="panel table-panel recharge-table-panel">
         <div className="table-toolbar">
@@ -119,29 +144,44 @@ export function RechargeOrdersPanel({ state, setState, setToast, nowIso }: Recha
         <div className="table-wrap">
           <table>
             <thead><tr>
-              <th>充值订单号</th><th>用户 UID</th><th>基础金额</th><th>唯一尾数</th>
-              <th>应付金额</th><th>实收金额</th><th>状态</th><th>创建时间</th>
+              <th>充值订单号</th><th>用户名 / UID</th><th>基础金额</th><th>唯一尾数</th>
+              <th>应付金额</th><th>实收金额</th><th>状态</th><th>交易哈希</th><th>创建时间 / 过期时间</th>
               <th className="sticky-action">操作</th>
             </tr></thead>
             <tbody>
               {pageData.rows.map((order) => (
                 <tr key={order.id}>
                   <td className="business-no">{order.rechargeNo}</td>
-                  <td>{order.userId}</td>
+                  <td>{order.userName}<br /><small>{order.userId}</small></td>
                   <td>{money(order.baseAmount)}</td>
                   <td>+{order.decimalSuffix.toFixed(2)}</td>
                   <td className="money-cell">{money(order.payableAmount)}</td>
                   <td>{money(order.receivedAmount)}</td>
                   <td><span className={`account-state-chip recharge-${order.status.toLowerCase()}`}><i />{statusLabel[order.status] ?? order.status}</span></td>
-                  <td>{formatDateTime(order.createdAt)}</td>
+                  <td className="business-no">{order.txHash ?? "—"}</td>
+                  <td>{formatDateTime(order.createdAt)}<br /><small>{formatDateTime(order.expiresAt)}</small></td>
                   <td className="sticky-action">
                     <div className="user-row-actions recharge-row-actions">
                       <button onClick={() => setSelectedOrderId(order.id)}>查看详情</button>
                       <button
                         disabled={!['DETECTED', 'CONFIRMING'].includes(order.status)}
                         onClick={() => {
-                          setState((current) => confirmRechargeOrder(current, order.id, nowIso) as BusinessState);
-                          setToast("充值订单已确认到账");
+                          setActionError("");
+                          setState((current) => {
+                            try {
+                              const next = confirmRechargeOrder(current, order.id, nowIso) as BusinessState;
+                              const result = next.rechargeOrders.find((item) => item.id === order.id);
+                              setToast(
+                                result?.status === "SUCCESS"
+                                  ? "充值订单已确认到账"
+                                  : "充值订单已转人工复核",
+                              );
+                              return next;
+                            } catch (error: unknown) {
+                              setActionError(error instanceof Error ? error.message : "确认到账失败");
+                              return current;
+                            }
+                          });
                         }}
                       >确认到账</button>
                       <button
@@ -170,8 +210,8 @@ export function RechargeOrdersPanel({ state, setState, setToast, nowIso }: Recha
       {selectedOrder && (
         <RechargeOrderDrawer
           order={selectedOrder}
-          state={state}
           onClose={() => setSelectedOrderId(null)}
+          onOpenUser={onOpenUser}
         />
       )}
       {reviewOrder && (
@@ -221,14 +261,13 @@ export function RechargeOrdersPanel({ state, setState, setToast, nowIso }: Recha
 
 function RechargeOrderDrawer({
   order,
-  state,
   onClose,
+  onOpenUser,
 }: {
   order: RechargeOrder;
-  state: BusinessState;
   onClose: () => void;
+  onOpenUser?: (userId: string) => void;
 }) {
-  const user = state.users.find((item) => item.userId === order.userId);
   const timeline = [
     ["创建时间", order.createdAt],
     ["过期时间", order.expiresAt],
@@ -241,7 +280,7 @@ function RechargeOrderDrawer({
     <div className="overlay">
       <aside className="drawer user-detail-drawer">
         <header>
-          <div><span className="eyebrow">充值订单详情</span><h2>{order.rechargeNo}</h2><p>{user?.userName ?? "未知用户"} · {order.userId}</p></div>
+          <div><span className="eyebrow">充值订单详情</span><h2>{order.rechargeNo}</h2><p>{order.userName} · {order.userId}</p></div>
           <button className="icon-button" aria-label="关闭充值订单详情" onClick={onClose}><X size={19} /></button>
         </header>
         <div className="drawer-body">
@@ -250,10 +289,11 @@ function RechargeOrderDrawer({
             <DetailItem label="唯一尾数" value={`+${order.decimalSuffix.toFixed(2)} U`} />
             <DetailItem label="应付金额" value={money(order.payableAmount)} />
             <DetailItem label="实收金额" value={money(order.receivedAmount)} />
-            <DetailItem label="统一收款地址" value={state.rechargeSettings.receivingAddress} />
+            <DetailItem label="网络" value={order.network} />
+            <DetailItem label="统一收款地址" value={order.address} />
             <DetailItem label="订单状态" value={statusLabel[order.status] ?? order.status} />
             <DetailItem label="交易哈希" value={order.txHash ?? "—"} />
-            <DetailItem label="到账确认数" value={String((order as { confirmations?: number }).confirmations ?? (state.rechargeSettings as { requiredConfirmations?: number }).requiredConfirmations ?? 1)} />
+            <DetailItem label="到账确认数" value={String(order.confirmations)} />
             <DetailItem label="入账结果" value={order.status === "SUCCESS" ? "已计入用户唯一余额" : "尚未入账"} />
             <DetailItem label="异常原因" value={order.reviewReason ?? "—"} />
           </div>
@@ -264,7 +304,10 @@ function RechargeOrderDrawer({
             ))}
           </section>
         </div>
-        <footer className="drawer-footer"><button className="plain-button" onClick={onClose}>关闭</button></footer>
+        <footer className="drawer-footer">
+          {onOpenUser && <button className="primary-button" onClick={() => onOpenUser(order.userId)}>进入用户详情</button>}
+          <button className="plain-button" onClick={onClose}>关闭</button>
+        </footer>
       </aside>
     </div>
   );
@@ -320,7 +363,7 @@ export function RechargeSettingsPanel({ state, setState, setToast }: RechargePan
       ...current,
       rechargeSettings: {
         ...current.rechargeSettings,
-        network: "TRC20",
+        network: "USDT-TRC20",
         receivingAddress: draft.receivingAddress.trim(),
         minBaseAmount,
         maxBaseAmount,

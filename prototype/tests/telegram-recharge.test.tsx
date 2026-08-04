@@ -128,6 +128,29 @@ test("preset amount callback creates the displayed exact recharge amount", async
   assert.deepEqual(calls, [100]);
 });
 
+test("amount scene exposes exactly the approved preset amounts", async () => {
+  const calls: number[] = [];
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <RechargeAmountScene
+        balance={0}
+        frozen={false}
+        settings={createPrototypeState().rechargeSettings}
+        onCreate={(amount) => calls.push(amount)}
+        onBack={() => {}}
+      />,
+    );
+  });
+
+  const presetButtons = renderer.root.findAllByType("button").filter(
+    (button) => /^\d+U$/.test(textContent(button)),
+  );
+  assert.deepEqual(presetButtons.map(textContent), ["10U", "20U", "50U", "100U"]);
+  for (const button of presetButtons) await act(async () => button.props.onClick());
+  assert.deepEqual(calls, [10, 20, 50, 100]);
+});
+
 test("custom amount scene owns its input and submits an integer", async () => {
   const calls: number[] = [];
   let renderer!: TestRenderer.ReactTestRenderer;
@@ -326,7 +349,7 @@ test("real client disables expired simulation before refresh reaches terminal sc
       { createNodeMock: () => null },
     );
   });
-  await act(async () => findButtonByText(renderer.root, "200U").props.onClick());
+  await act(async () => findButtonByText(renderer.root, "20U").props.onClick());
   await act(async () => {
     renderer.update(
       <ClientHarness

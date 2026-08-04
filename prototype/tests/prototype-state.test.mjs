@@ -9,6 +9,8 @@ import {
   sortNumbersByPriority,
   toggleFilteredSelection,
 } from "../app/prototype-state.mjs";
+import { createRechargeOrder, getRechargeOrderMetrics } from "../app/recharge-order-state.mjs";
+import { CLIENT_USER_ID } from "../app/user-account-state.mjs";
 
 test("manual payment confirmation activates a rental and rents the number", () => {
   const state = createPrototypeState();
@@ -179,6 +181,26 @@ test("timed synchronization expires active rentals and releases their number", (
   const number = next.numbers.find((item) => item.id === 9);
   assert.equal(number.status, "AVAILABLE");
   assert.equal(number.rentalId, null);
+});
+
+test("timed synchronization expires recharge orders without a manual refresh", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:00:00Z",
+  );
+
+  const next = stateTools.synchronizeTimedState(
+    created.state,
+    "2026-07-30T08:16:00Z",
+  );
+
+  assert.equal(
+    next.rechargeOrders.find((order) => order.id === created.order.id).status,
+    "EXPIRED",
+  );
+  assert.equal(getRechargeOrderMetrics(next, next.now).pendingCount, 0);
 });
 
 test("overview metrics derive status distribution and daily revenue from state", () => {

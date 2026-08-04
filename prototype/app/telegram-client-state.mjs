@@ -234,14 +234,19 @@ function isAssetPurchaseRow(row) {
 
 function isRechargeSettings(settings) {
   return isRecord(settings) &&
-    settings.network === "TRC20" &&
+    settings.network === "USDT-TRC20" &&
     isNonEmptyString(settings.receivingAddress) &&
     Number.isInteger(settings.minBaseAmount) &&
     settings.minBaseAmount > 0 &&
     Number.isInteger(settings.maxBaseAmount) &&
     settings.maxBaseAmount >= settings.minBaseAmount &&
     Number.isInteger(settings.expiryMinutes) &&
-    settings.expiryMinutes > 0;
+    settings.expiryMinutes > 0 &&
+    settings.decimalPrecision === 2 &&
+    Number.isInteger(settings.requiredConfirmations) &&
+    settings.requiredConfirmations >= 1 &&
+    settings.requiredConfirmations <= 100 &&
+    typeof settings.autoCredit === "boolean";
 }
 
 function isRechargeOrderRow(row) {
@@ -250,6 +255,12 @@ function isRechargeOrderRow(row) {
     isId(row.id) &&
     isNonEmptyString(row.rechargeNo) &&
     isNonEmptyString(row.userId) &&
+    isNonEmptyString(row.userName) &&
+    row.network === "USDT-TRC20" &&
+    isNonEmptyString(row.address) &&
+    Number.isInteger(row.confirmations) &&
+    row.confirmations >= 1 &&
+    row.confirmations <= 100 &&
     Number.isInteger(row.baseAmount) &&
     row.baseAmount > 0 &&
     isFiniteNumber(row.decimalSuffix) &&
@@ -443,11 +454,6 @@ function hasValidRechargeCollections(business) {
       activeOrders,
       (order) =>
         `${order.baseAmount}:${Math.round(order.decimalSuffix * 100)}`,
-    ) ||
-    orders.some(
-      (order) =>
-        order.baseAmount < business.rechargeSettings.minBaseAmount ||
-        order.baseAmount > business.rechargeSettings.maxBaseAmount,
     )
   ) {
     return false;

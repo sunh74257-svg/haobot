@@ -459,4 +459,3 @@ Expected: HTTP 200 response. If process isolation prevents curl access, confirm 
 git add prototype/app/telegram-client.tsx prototype/app/globals.css prototype/tests/rendered-html.test.mjs
 git commit -m "test: verify telegram client prototype"
 ```
-

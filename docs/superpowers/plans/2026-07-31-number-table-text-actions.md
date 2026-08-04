@@ -73,4 +73,3 @@ Expected: all tests PASS.
 git add prototype/app/rental-admin.tsx prototype/app/globals.css prototype/tests/rendered-html.test.mjs
 git commit -m "feat: use unified text actions in number table"
 ```
-

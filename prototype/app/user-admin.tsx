@@ -469,7 +469,16 @@ export default function UserAdminPage({
       )}
       </>}
       {userCenterTab === "orders" && (
-        <RechargeOrdersPanel state={state} setState={setState} setToast={setToast} nowIso={nowIso} />
+        <RechargeOrdersPanel
+          state={state}
+          setState={setState}
+          setToast={setToast}
+          nowIso={nowIso}
+          onOpenUser={(userId) => {
+            setUserCenterTab("account");
+            openDetail(userId);
+          }}
+        />
       )}
       {userCenterTab === "settings" && (
         <RechargeSettingsPanel state={state} setState={setState} setToast={setToast} nowIso={nowIso} />

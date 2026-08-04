@@ -204,4 +204,3 @@ Expected: build succeeds and all domain/render tests pass with zero failures.
 git add prototype docs/superpowers
 git commit -m "feat: merge rental resource management"
 ```
-

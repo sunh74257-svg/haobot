@@ -15,6 +15,10 @@ type RechargeSettings = {
 type RechargeOrder = {
   id: string | number;
   rechargeNo: string;
+  userName: string;
+  network: string;
+  address: string;
+  confirmations: number;
   baseAmount: number;
   payableAmount: number;
   receivedAmount: number | null;
@@ -27,7 +31,7 @@ type RechargeOrder = {
 };
 
 const DEFAULT_NOW = "2026-07-30T08:25:40Z";
-const PRESET_AMOUNTS = [10, 50, 100, 200];
+const PRESET_AMOUNTS = [10, 20, 50, 100];
 
 function amountLabel(value: number) {
   return Number(value).toFixed(2);
@@ -115,7 +119,6 @@ export function RechargeAmountScene({
 
 export function RechargeOrderScene({
   order,
-  settings,
   nowIso,
   onCopyAddress,
   onCopyAmount,
@@ -143,7 +146,7 @@ export function RechargeOrderScene({
   const actions: InlineAction[] = [
     {
       label: "复制地址",
-      onClick: () => onCopyAddress(settings.receivingAddress),
+      onClick: () => onCopyAddress(order.address),
     },
     { label: "复制金额", onClick: () => onCopyAmount(exactAmount) },
     { label: "刷新到账", disabled: complete, onClick: onRefresh },
@@ -156,9 +159,9 @@ export function RechargeOrderScene({
     <BotMessage nowIso={nowIso} onNavigate={() => {}} actions={actions}>
       <h3>💰 请按唯一金额转账</h3>
       <p>订单号：<strong>{order.rechargeNo}</strong></p>
-      <p>网络：<strong>{settings.network}</strong></p>
+      <p>网络：<strong>{order.network}</strong></p>
       <p>统一收款地址：</p>
-      <div className="tg-phone-number">{settings.receivingAddress}</div>
+      <div className="tg-phone-number">{order.address}</div>
       <div className="tg-balance-line">
         实际转账金额：<strong>{exactAmount} USDT</strong>
       </div>

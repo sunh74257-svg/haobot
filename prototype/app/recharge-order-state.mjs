@@ -43,18 +43,20 @@ function requireRechargeBaseAmount(baseAmount, settings) {
 }
 
 export function createRechargeOrder(state, userId, baseAmount, nowIso) {
-  requireRechargeBaseAmount(baseAmount, state.rechargeSettings);
-  const existing = state.rechargeOrders.find(
+  const synchronized = expireRechargeOrders(state, nowIso);
+  requireRechargeBaseAmount(baseAmount, synchronized.rechargeSettings);
+  const existing = synchronized.rechargeOrders.find(
     (order) =>
       order.userId === userId && ACTIVE_RECHARGE_STATUSES.has(order.status),
   );
-  if (existing) return { state, order: existing, created: false };
+  if (existing) return { state: synchronized, order: existing, created: false };
 
-  if (!state.users.some((user) => user.userId === userId)) {
+  const user = synchronized.users.find((item) => item.userId === userId);
+  if (!user) {
     throw new Error("用户不存在");
   }
   const used = new Set(
-    state.rechargeOrders
+    synchronized.rechargeOrders
       .filter(
         (order) =>
           order.baseAmount === baseAmount &&
@@ -66,7 +68,7 @@ export function createRechargeOrder(state, userId, baseAmount, nowIso) {
     .find((candidate) => !used.has(candidate));
   if (!suffixNumber) throw new Error("当前充值人数较多，请稍后重试");
 
-  const next = structuredClone(state);
+  const next = structuredClone(synchronized);
   const id = Math.max(
     0,
     ...next.rechargeOrders.map((order) => Number(order.id) || 0),
@@ -77,6 +79,10 @@ export function createRechargeOrder(state, userId, baseAmount, nowIso) {
     id,
     rechargeNo: `GYRECH${compactUtc(nowIso)}${String(id).padStart(4, "0")}`,
     userId,
+    userName: user.userName,
+    network: "USDT-TRC20",
+    address: next.rechargeSettings.receivingAddress,
+    confirmations: next.rechargeSettings.requiredConfirmations,
     baseAmount: roundMoney(baseAmount),
     decimalSuffix,
     payableAmount,
@@ -208,6 +214,18 @@ export function confirmRechargeOrder(state, orderId, nowIso) {
     throw new Error("充值订单数据无效");
   }
 
+  const user = getUserById(next, order.userId);
+  if (!user || user.status !== "ACTIVE") {
+    applyReview(
+      order,
+      user ? "账户已冻结，确认转入人工复核" : "用户数据异常，确认转入人工复核",
+      nowIso,
+      null,
+      previousStatus,
+    );
+    return next;
+  }
+
   if (!wasSuccessful) order.status = "CONFIRMING";
   let funded;
   try {
@@ -288,6 +306,7 @@ export function filterRechargeOrders(state, filters = {}) {
       const matchesKeyword =
         !keyword ||
         order.rechargeNo.toLocaleLowerCase().includes(keyword) ||
+        order.userName.toLocaleLowerCase().includes(keyword) ||
         order.userId.toLocaleLowerCase().includes(keyword) ||
         (order.txHash ?? "").toLocaleLowerCase().includes(keyword);
       const matchesStatus = !filters.status || order.status === filters.status;

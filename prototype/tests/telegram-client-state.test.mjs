@@ -624,18 +624,33 @@ test("version 3 persistence rejects malformed recharge settings and order rows",
   }
 });
 
+test("version 3 round-trips historical orders outside the current creation range", () => {
+  const business = createPrototypeState();
+  const client = createTelegramClientState();
+  business.rechargeSettings.minBaseAmount = 300;
+  business.rechargeSettings.maxBaseAmount = 400;
+
+  const restored = loadPersistedPrototype(
+    serializePrototype(business, client),
+    createPrototypeState(),
+    client,
+  );
+
+  assert.deepEqual(restored.business, business);
+});
+
 test("version 3 persistence rejects recharge collection invariant violations", () => {
   const cases = [
-    ["base amount below settings", (business) => {
+    ["base amount below the immutable global minimum", (business) => {
       business.rechargeOrders.push(pendingRechargeOrder(
         business.rechargeOrders[0],
         {
           id: 2,
           rechargeNo: "GYRECH-PENDING-2",
           userId: business.users[2].userId,
-          baseAmount: 9,
+          baseAmount: 0,
           decimalSuffix: 0.01,
-          payableAmount: 9.01,
+          payableAmount: 0.01,
         },
       ));
     }],
