@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React from "react";
+import TestRenderer, { act } from "react-test-renderer";
+
+import { createPrototypeState } from "../app/prototype-state.mjs";
+import { createRechargeOrder, detectRechargeOrder } from "../app/recharge-order-state.mjs";
+import UserAdminPage from "../app/user-admin";
+import { CLIENT_USER_ID, getUserById } from "../app/user-account-state.mjs";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
+  .IS_REACT_ACT_ENVIRONMENT = true;
+
+function textContent(node: TestRenderer.ReactTestInstance): string {
+  return node.children.map((child) =>
+    typeof child === "string" ? child : textContent(child)
+  ).join("");
+}
+
+function findButtonByText(root: TestRenderer.ReactTestInstance, label: string) {
+  const button = root.findAllByType("button").find(
+    (item) => textContent(item) === label,
+  );
+  assert.ok(button, `missing button: ${label}`);
+  return button;
+}
+
+function BackendHarness({
+  initialState,
+  capture,
+  toast = () => {},
+}: {
+  initialState: ReturnType<typeof createPrototypeState>;
+  capture: (state: ReturnType<typeof createPrototypeState>) => void;
+  toast?: (message: string) => void;
+}) {
+  const [state, setState] = React.useState(initialState);
+  capture(state);
+  return (
+    <>
+      <UserAdminPage
+        state={state}
+        setState={setState}
+        setToast={toast}
+        nowIso={state.now}
+      />
+      <button onClick={() => setState((current) => ({
+        ...current,
+        now: "2026-07-30T08:25:41.000Z",
+      }))}>排入独立状态更新</button>
+    </>
+  );
+}
+
+test("user center renders stable recharge order actions", async () => {
+  const state = createPrototypeState();
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <UserAdminPage
+        state={state}
+        setState={() => {}}
+        setToast={() => {}}
+        nowIso={state.now}
+      />,
+    );
+  });
+
+  await act(async () => findButtonByText(renderer.root, "充值订单").props.onClick());
+
+  for (const label of ["查看详情", "确认到账", "标记异常"]) {
+    assert.ok(findButtonByText(renderer.root, label));
+  }
+});
+
+test("confirming a detected order through the rendered backend credits it once", async () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    "0xbackend-detected-order",
+    "2026-07-30T08:26:00Z",
+  );
+  let latestState = detected;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <BackendHarness initialState={detected} capture={(state) => { latestState = state; }} />,
+    );
+  });
+  await act(async () => findButtonByText(renderer.root, "充值订单").props.onClick());
+  const confirm = renderer.root.findAllByType("button").find(
+    (button) => textContent(button) === "确认到账" && button.props.disabled === false,
+  );
+  assert.ok(confirm, "missing enabled confirmation action");
+
+  await act(async () => confirm.props.onClick());
+
+  assert.equal(getUserById(latestState, CLIENT_USER_ID).balance, created.order.payableAmount);
+  assert.equal(latestState.rechargeOrders.find((row: { id: string | number }) => row.id === created.order.id)?.status, "SUCCESS");
+  assert.equal(latestState.rechargeRecords.filter((row: { referenceOrderId?: string | number }) => row.referenceOrderId === created.order.id).length, 1);
+});
+
+test("successful orders retain disabled confirmation and review action names", async () => {
+  const state = createPrototypeState();
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <UserAdminPage state={state} setState={() => {}} setToast={() => {}} nowIso={state.now} />,
+    );
+  });
+  await act(async () => findButtonByText(renderer.root, "充值订单").props.onClick());
+
+  for (const label of ["确认到账", "标记异常"]) {
+    const action = renderer.root.findAllByType("button").find(
+      (button) => textContent(button) === label,
+    );
+    assert.ok(action, `missing action: ${label}`);
+    assert.equal(action.props.disabled, true, label);
+  }
+});
+
+test("review dialog rejects a blank reason and marks the order after a reason is entered", async () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    88,
+    "2026-07-30T08:25:40Z",
+  );
+  let latestState = created.state;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <BackendHarness initialState={created.state} capture={(state) => { latestState = state; }} />,
+    );
+  });
+  await act(async () => findButtonByText(renderer.root, "充值订单").props.onClick());
+  const review = renderer.root.findAllByType("button").find(
+    (button) => textContent(button) === "标记异常" && button.props.disabled === false,
+  );
+  assert.ok(review);
+  await act(async () => review.props.onClick());
+  await act(async () => findButtonByText(renderer.root, "确认标记").props.onClick());
+  assert.match(textContent(renderer.root), /请填写复核原因/);
+  assert.equal(latestState.rechargeOrders.at(-1)?.status, "PENDING");
+
+  const reason = renderer.root.findByProps({ "aria-label": "复核原因" });
+  await act(async () => reason.props.onChange({ target: { value: "到账信息需人工核验" } }));
+  await act(async () => findButtonByText(renderer.root, "确认标记").props.onClick());
+  assert.equal(latestState.rechargeOrders.at(-1)?.status, "REVIEW");
+  assert.equal(latestState.rechargeOrders.at(-1)?.reviewReason, "到账信息需人工核验");
+});
+
+test("order details expose amount split address timeline and transaction evidence", async () => {
+  const state = createPrototypeState();
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <UserAdminPage state={state} setState={() => {}} setToast={() => {}} nowIso={state.now} />,
+    );
+  });
+  await act(async () => findButtonByText(renderer.root, "充值订单").props.onClick());
+  await act(async () => findButtonByText(renderer.root, "查看详情").props.onClick());
+  const rendered = textContent(renderer.root);
+  for (const label of ["基础金额", "唯一尾数", "统一收款地址", "状态时间线", "交易哈希", "到账确认数", "异常原因"]) {
+    assert.match(rendered, new RegExp(label), label);
+  }
+});
+
+test("saving recharge settings preserves a concurrently changed business time", async () => {
+  const initialState = createPrototypeState();
+  const toasts: string[] = [];
+  let latestState = initialState;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <BackendHarness
+        initialState={initialState}
+        capture={(state) => { latestState = state; }}
+        toast={(message) => toasts.push(message)}
+      />,
+    );
+  });
+  await act(async () => findButtonByText(renderer.root, "充值配置").props.onClick());
+  const values: Record<string, string> = {
+    "统一收款地址": "TSharedDemoRechargeAddress999999",
+    "最低充值金额": "20",
+    "最高充值金额": "20000",
+    "订单有效分钟数": "30",
+    "到账确认数": "19",
+  };
+  for (const [label, value] of Object.entries(values)) {
+    const input = renderer.root.findByProps({ "aria-label": label });
+    await act(async () => input.props.onChange({ target: { value } }));
+  }
+  const autoCredit = renderer.root.findByProps({ "aria-label": "自动入账" });
+  await act(async () => autoCredit.props.onClick());
+  await act(async () => findButtonByText(renderer.root, "排入独立状态更新").props.onClick());
+  await act(async () => findButtonByText(renderer.root, "保存配置").props.onClick());
+
+  assert.equal(latestState.now, "2026-07-30T08:25:41.000Z");
+  assert.deepEqual(latestState.rechargeSettings, {
+    network: "TRC20",
+    receivingAddress: "TSharedDemoRechargeAddress999999",
+    minBaseAmount: 20,
+    maxBaseAmount: 20000,
+    expiryMinutes: 30,
+    decimalPrecision: 2,
+    requiredConfirmations: 19,
+    autoCredit: false,
+  });
+  assert.equal(toasts.filter((message) => message === "充值配置已保存").length, 1);
+  const precision = renderer.root.findByProps({ "aria-label": "唯一小数位数" });
+  assert.equal(precision.props.value, "2");
+  assert.equal(precision.props.disabled, true);
+});
+
+test("settings form rejects invalid integer ranges before updating state", async () => {
+  const initialState = createPrototypeState();
+  let latestState = initialState;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <BackendHarness initialState={initialState} capture={(state) => { latestState = state; }} />,
+    );
+  });
+  await act(async () => findButtonByText(renderer.root, "充值配置").props.onClick());
+  const address = renderer.root.findByProps({ "aria-label": "统一收款地址" });
+  const minimum = renderer.root.findByProps({ "aria-label": "最低充值金额" });
+  await act(async () => address.props.onChange({ target: { value: " " } }));
+  await act(async () => minimum.props.onChange({ target: { value: "1.5" } }));
+  await act(async () => findButtonByText(renderer.root, "保存配置").props.onClick());
+
+  assert.match(textContent(renderer.root), /收款地址不能为空/);
+  assert.deepEqual(latestState.rechargeSettings, initialState.rechargeSettings);
+});

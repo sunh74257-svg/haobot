@@ -16,6 +16,7 @@ import {
   type SetStateAction,
 } from "react";
 import { Pagination } from "./admin-ui";
+import { RechargeOrdersPanel, RechargeSettingsPanel } from "./recharge-admin";
 import {
   createPrototypeState,
   formatDateTime,
@@ -35,6 +36,7 @@ type DetailTab =
   | "recharges"
   | "transactions"
   | "rentals";
+type UserCenterTab = "account" | "orders" | "settings";
 
 type AdjustmentForm = {
   direction: "CREDIT" | "DEBIT";
@@ -147,6 +149,7 @@ export default function UserAdminPage({
   setToast,
   nowIso,
 }: UserAdminPageProps) {
+  const [userCenterTab, setUserCenterTab] = useState<UserCenterTab>("account");
   const [draftKeyword, setDraftKeyword] = useState("");
   const [draftStatus, setDraftStatus] = useState("");
   const [filters, setFilters] = useState({ keyword: "", status: "" });
@@ -289,6 +292,23 @@ export default function UserAdminPage({
 
   return (
     <>
+      <nav className="resource-tabs user-center-tabs" aria-label="用户中心页面">
+        {([
+          ["account", "用户账户"],
+          ["orders", "充值订单"],
+          ["settings", "充值配置"],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            aria-pressed={userCenterTab === key}
+            className={userCenterTab === key ? "active" : ""}
+            onClick={() => setUserCenterTab(key)}
+          >
+            <strong>{label}</strong>
+          </button>
+        ))}
+      </nav>
+      {userCenterTab === "account" && <>
       <section className="user-metrics-grid">
         {metricCards.map(({ label, value, unit, icon: Icon, tone }) => (
           <article className="user-metric-card" key={label}>
@@ -446,6 +466,13 @@ export default function UserAdminPage({
           onClose={() => setFreezeUserId(null)}
           onConfirm={confirmFreeze}
         />
+      )}
+      </>}
+      {userCenterTab === "orders" && (
+        <RechargeOrdersPanel state={state} setState={setState} setToast={setToast} nowIso={nowIso} />
+      )}
+      {userCenterTab === "settings" && (
+        <RechargeSettingsPanel state={state} setState={setState} setToast={setToast} nowIso={nowIso} />
       )}
     </>
   );
