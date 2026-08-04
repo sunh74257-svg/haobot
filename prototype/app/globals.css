@@ -236,3 +236,42 @@ input:focus, select:focus, textarea:focus { border-color: #73aaf1; box-shadow: 0
 .freeze-button { border-color: #d95b65; background: #d95b65; }
 .freeze-button:hover { background: #c94c57; }
 @media (max-width: 1450px) { .user-metrics-grid { grid-template-columns: repeat(2, 1fr); } }
+
+/* Decimal recharge integration */
+.user-center-tabs { min-height: 54px; padding-inline: 8px; overflow-x: auto; }
+.user-center-tabs button { min-width: 132px; display: flex; align-items: center; justify-content: center; padding: 0 16px; text-align: center; }
+.user-center-tabs button strong { color: inherit; font-size: 12px; }
+.recharge-table-panel table { min-width: 1260px; }
+.recharge-row-actions { min-width: 220px; }
+.recharge-row-actions > button:disabled { color: #b4bdc7; opacity: 1; }
+.account-state-chip.recharge-pending { color: #c47a19; background: #fff4e4; }
+.account-state-chip.recharge-detected, .account-state-chip.recharge-confirming { color: #2f78d6; background: #eaf3ff; }
+.account-state-chip.recharge-success { color: #28885e; background: #ecf8f2; }
+.account-state-chip.recharge-review { color: #b66f1f; background: #fff1dc; }
+.account-state-chip.recharge-expired, .account-state-chip.recharge-cancelled { color: #74808c; background: #eef1f4; }
+.recharge-settings-panel { max-width: 860px; overflow: hidden; }
+.recharge-settings-panel .modal-body { padding: 22px; }
+.recharge-settings-panel .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.recharge-settings-panel input:disabled { color: #87939e; background: #f4f6f8; }
+.recharge-auto-credit { margin-top: 8px; }
+.recharge-timeline { margin-top: 18px; padding: 16px; border: 1px solid #e7ebef; border-radius: 6px; background: #fbfcfd; }
+.recharge-timeline h3 { margin: 0 0 12px; color: #455361; font-size: 13px; }
+.recharge-timeline > div { min-height: 34px; display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 12px; border-bottom: 1px solid #edf0f3; }
+.recharge-timeline > div:last-child { border-bottom: 0; }
+.recharge-timeline span { color: #8b96a1; font-size: 11px; }
+.recharge-timeline strong { overflow-wrap: anywhere; color: #52606d; font-size: 11px; }
+.telegram-prototype .tg-balance-line { border: 1px solid #dceaf2; }
+.telegram-prototype .tg-balance-line strong { color: #247ead; font-size: 15px; }
+.telegram-prototype .tg-countdown { gap: 12px; }
+
+@media (max-width: 760px) {
+  html:has(.telegram-prototype), body:has(.telegram-prototype) { min-width: 0; }
+  .telegram-prototype .tg-phone-number { font-size: 14px; overflow-wrap: anywhere; }
+  .telegram-prototype .tg-inline-input { grid-template-columns: minmax(0, 1fr) auto; }
+}
+
+@media (max-width: 520px) {
+  .telegram-prototype .tg-message-group, .telegram-prototype .tg-bubble { max-width: 100%; }
+  .telegram-prototype .tg-inline-input { grid-template-columns: 1fr; }
+  .telegram-prototype .tg-inline-input button { min-height: 36px; }
+}

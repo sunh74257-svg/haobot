@@ -378,6 +378,45 @@ test("successful confirmation credits the complete unique amount exactly once", 
   assert.notEqual(second, first);
 });
 
+test("100.01U recharge stays consistent from creation through backend confirmation", () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    100.01,
+    "0xacceptance-recharge-10001",
+    "2026-07-30T08:26:00Z",
+  );
+  const confirmed = confirmRechargeOrder(
+    detected,
+    created.order.id,
+    "2026-07-30T08:26:10Z",
+  );
+  const order = confirmed.rechargeOrders.find(
+    (item) => item.id === created.order.id,
+  );
+  const record = confirmed.rechargeRecords.find(
+    (item) => item.referenceOrderId === created.order.id,
+  );
+  const ledger = confirmed.accountTransactions.find(
+    (item) => item.referenceNo === created.order.rechargeNo,
+  );
+
+  assert.equal(created.order.payableAmount, 100.01);
+  assert.equal(order?.status, "SUCCESS");
+  assert.equal(order?.receivedAmount, 100.01);
+  assert.equal(getUserById(confirmed, CLIENT_USER_ID).balance, 100.01);
+  assert.equal(record?.rechargeNo, created.order.rechargeNo);
+  assert.equal(record?.amount, 100.01);
+  assert.equal(ledger?.referenceNo, created.order.rechargeNo);
+  assert.equal(ledger?.amount, 100.01);
+});
+
 test("confirmation sends a partial idempotent write to safe review", () => {
   const created = createRechargeOrder(
     createPrototypeState(),

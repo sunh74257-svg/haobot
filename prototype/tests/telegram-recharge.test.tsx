@@ -80,6 +80,9 @@ function ClientHarness({
         data-client-scene={client.scene}
         data-recharge-status={business.rechargeOrders.at(-1)?.status ?? ""}
         data-business-now={business.now}
+        data-balance={business.users.find((user) => user.userId === CLIENT_USER_ID)?.balance ?? 0}
+        data-recharge-records={business.rechargeRecords.length}
+        data-ledger-entries={business.accountTransactions.length}
       />
       <button
         onClick={() => setBusiness((current) => ({
@@ -279,6 +282,9 @@ test("real client keeps terminal action names disabled and returns to rental ord
 
   assert.equal(clientStateProbe(renderer.root).props["data-client-scene"], "RECHARGE_RESULT");
   assert.equal(clientStateProbe(renderer.root).props["data-recharge-status"], "SUCCESS");
+  assert.equal(clientStateProbe(renderer.root).props["data-balance"], 100.01);
+  assert.equal(clientStateProbe(renderer.root).props["data-recharge-records"], 2);
+  assert.equal(clientStateProbe(renderer.root).props["data-ledger-entries"], 2);
   for (const label of ["刷新到账", "模拟到账", "取消充值"]) {
     assert.equal(findButtonByText(renderer.root, label).props.disabled, true, label);
   }

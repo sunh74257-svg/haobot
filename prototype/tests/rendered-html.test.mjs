@@ -122,6 +122,27 @@ test("admin shell exposes a same-address telegram client entry", async () => {
   assert.doesNotMatch(html, /href="\/bot"/);
 });
 
+test("decimal recharge prototype exposes the complete client and admin surface", async () => {
+  const sourceBundle = await Promise.all([
+    "../app/telegram-recharge.tsx",
+    "../app/recharge-admin.tsx",
+    "../app/user-admin.tsx",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8"))).then(
+    (sources) => sources.join("\n"),
+  );
+
+  for (const label of [
+    "充值订单",
+    "充值配置",
+    "复制金额",
+    "刷新到账",
+    "确认到账",
+    "标记异常",
+  ]) {
+    assert.match(sourceBundle, new RegExp(label));
+  }
+});
+
 test("telegram client provides android chat chrome and custom keyboard", async () => {
   const clientSource = await readFile(
     new URL("../app/telegram-client.tsx", import.meta.url),

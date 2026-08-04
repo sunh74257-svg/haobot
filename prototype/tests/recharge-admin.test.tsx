@@ -68,6 +68,11 @@ test("user center renders stable recharge order actions", async () => {
 
   await act(async () => findButtonByText(renderer.root, "充值订单").props.onClick());
 
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "用户中心页面" }).type,
+    "nav",
+  );
+
   for (const label of ["查看详情", "确认到账", "标记异常"]) {
     assert.ok(findButtonByText(renderer.root, label));
   }
@@ -216,6 +221,7 @@ test("saving recharge settings preserves a concurrently changed business time", 
     autoCredit: false,
   });
   assert.equal(toasts.filter((message) => message === "充值配置已保存").length, 1);
+  assert.equal(latestState.rechargeSettings.receivingAddress, "TSharedDemoRechargeAddress999999");
   const precision = renderer.root.findByProps({ "aria-label": "唯一小数位数" });
   assert.equal(precision.props.value, "2");
   assert.equal(precision.props.disabled, true);
