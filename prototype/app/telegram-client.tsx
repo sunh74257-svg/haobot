@@ -1131,23 +1131,21 @@ export default function TelegramClientPrototype({
     if (!activeRechargeOrder) return;
     const mockHash = `mock-${activeRechargeOrder.rechargeNo.toLowerCase()}`;
     try {
-      const result = settleClientRechargeOrder(
-        businessState,
-        clientState,
-        activeRechargeOrder.payableAmount,
-        mockHash,
-        nowIso,
+      setBusinessState((current: any) =>
+        settleClientRechargeOrder(
+          current,
+          clientState,
+          activeRechargeOrder.payableAmount,
+          mockHash,
+          nowIso,
+        ).business
       );
-      setBusinessState(() => result.business);
-      setClientState({
-        ...result.client,
+      setClientState((current) => ({
+        ...current,
+        scene: "RECHARGE_RESULT",
         lastUserMessage: "模拟到账",
-      });
-      setToast(
-        result.order.status === "SUCCESS"
-          ? "已模拟链上到账并完成确认"
-          : "到账已进入人工复核",
-      );
+      }));
+      setToast("已提交模拟到账处理");
     } catch (error: any) {
       setToast(error.message);
     }

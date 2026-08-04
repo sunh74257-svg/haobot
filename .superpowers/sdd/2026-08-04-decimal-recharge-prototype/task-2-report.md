@@ -57,3 +57,15 @@ Fix-round verification:
 
 - Focused Task 2 tests: 54 passed, 0 failed.
 - `npm test`: typecheck passed, production build passed, 127 tests passed, 0 failed.
+
+## Fix round 2
+
+- Moved the complete `settleClientRechargeOrder(current, ...)` call inside the functional `setBusinessState` updater so it operates on React's latest queued business state.
+- Kept the client scene transition independent, as `RECHARGE_RESULT`, without computing a replacement business snapshot from render-time state.
+- Added a real `TelegramClientPrototype` batching regression test that queues an unrelated business clock update immediately before simulated arrival and verifies both the clock change and successful recharge survive.
+
+Fix-round-2 verification:
+
+- Focused Task 2 tests: 55 passed, 0 failed.
+- `npm test`: typecheck passed, production build passed, 128 tests passed, 0 failed.
+- Directed ESLint and `git diff --check`: passed.

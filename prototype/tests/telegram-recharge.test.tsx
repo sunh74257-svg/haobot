@@ -79,7 +79,16 @@ function ClientHarness({
         data-testid="client-state"
         data-client-scene={client.scene}
         data-recharge-status={business.rechargeOrders.at(-1)?.status ?? ""}
+        data-business-now={business.now}
       />
+      <button
+        onClick={() => setBusiness((current) => ({
+          ...current,
+          now: "2026-07-30T08:25:41Z",
+        }))}
+      >
+        排入无关业务更新
+      </button>
     </>
   );
 }
@@ -329,4 +338,28 @@ test("real client disables expired simulation before refresh reaches terminal sc
   for (const label of ["刷新到账", "模拟到账", "取消充值"]) {
     assert.equal(findButtonByText(renderer.root, label).props.disabled, true, label);
   }
+});
+
+test("real client settlement preserves an earlier queued business update", async () => {
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <ClientHarness
+        initialBusiness={createPrototypeState()}
+        initialClient={rechargeClientState()}
+        nowIso={createdAt}
+      />,
+      { createNodeMock: () => null },
+    );
+  });
+  await act(async () => findButtonByText(renderer.root, "100U").props.onClick());
+
+  await act(async () => {
+    findButtonByText(renderer.root, "排入无关业务更新").props.onClick();
+    findButtonByText(renderer.root, "模拟到账").props.onClick();
+  });
+
+  const state = clientStateProbe(renderer.root);
+  assert.equal(state.props["data-business-now"], "2026-07-30T08:25:41Z");
+  assert.equal(state.props["data-recharge-status"], "SUCCESS");
 });
