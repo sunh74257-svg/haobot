@@ -157,7 +157,7 @@ test("telegram client covers the complete rental lifecycle and mobile guardrails
 
   for (const copy of [
     "QTDAY10",
-    "模拟充值100U",
+    "模拟到账",
     "TQ7DAYXXXXXXXXXXXXXXX888",
     "模拟OkPay支付完成",
     "接收验证码",

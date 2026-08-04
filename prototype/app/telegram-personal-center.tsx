@@ -24,6 +24,17 @@ type RechargeRecord = {
   createdAt: string;
 };
 
+type RechargeOrder = {
+  id: string | number;
+  rechargeNo: string;
+  payableAmount: number;
+  receivedAmount: number | null;
+  status: string;
+  network: string;
+  txHash: string | null;
+  createdAt: string;
+};
+
 type AccountTransaction = {
   id: string | number;
   type: string;
@@ -44,6 +55,7 @@ type UserDetail = {
   activeRentalCount: number;
   assetPurchases: AssetPurchase[];
   rechargeRecords: RechargeRecord[];
+  rechargeOrders: RechargeOrder[];
   accountTransactions: AccountTransaction[];
 };
 
@@ -72,12 +84,27 @@ const transactionTypes: Record<string, string> = {
   ADMIN_DEBIT: "管理员扣款",
 };
 
+const rechargeStatuses: Record<string, string> = {
+  PENDING: "待到账",
+  DETECTED: "已检测",
+  CONFIRMING: "确认中",
+  SUCCESS: "成功",
+  EXPIRED: "已过期",
+  CANCELLED: "已取消",
+  REVIEW: "人工复核",
+};
+
 function money(value: number) {
   return `${Number(value).toFixed(2)}U`;
 }
 
 function dateLabel(value?: string | null) {
   return value ? value.slice(0, 16).replace("T", " ") : "—";
+}
+
+function hashSummary(value?: string | null) {
+  if (!value) return "—";
+  return value.length > 14 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
 }
 
 function pageRows<Row>(rows: Row[], page: number) {
@@ -237,16 +264,17 @@ export function RechargeRecordScene({
   return (
     <HistoryMessage
       title={sceneTitles.RECHARGE_RECORDS}
-      rows={detail.rechargeRecords}
+      rows={detail.rechargeOrders}
       page={page}
       onPage={onPage}
       nowIso={nowIso}
       onNavigate={onNavigate}
       renderRow={(record) => (
         <div className="tg-record-item" key={record.id}>
-          <div><strong>{record.rechargeNo}</strong><b className="tg-record-amount credit">+{money(record.amount)}</b></div>
-          <span>方式：{record.method === "MOCK" ? "模拟充值" : record.method}</span>
-          <small>{record.status === "SUCCESS" ? "成功" : record.status} · {dateLabel(record.createdAt)}</small>
+          <div><strong>{record.rechargeNo}</strong><b>{money(record.payableAmount)}</b></div>
+          <span>实收：{record.receivedAmount == null ? "—" : money(record.receivedAmount)} · 网络：{record.network}</span>
+          <span>交易哈希：{hashSummary(record.txHash)}</span>
+          <small>{rechargeStatuses[record.status] ?? record.status} · {dateLabel(record.createdAt)}</small>
         </div>
       )}
     />

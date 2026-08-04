@@ -1,5 +1,12 @@
 import { paginateRows, sortNumbersByPriority } from "./prototype-state.mjs";
 import {
+  cancelRechargeOrder,
+  confirmRechargeOrder,
+  createRechargeOrder,
+  detectRechargeOrder,
+  expireRechargeOrders,
+} from "./recharge-order-state.mjs";
+import {
   CLIENT_USER_ID,
   chargeUserBalance,
   rechargeUserBalance,
@@ -877,6 +884,120 @@ export function rechargeClientBalance(businessState, amount, nowIso) {
     method: "MOCK",
     nowIso,
   });
+}
+
+function currentRechargeOrder(businessState, clientState) {
+  const order = businessState.rechargeOrders.find(
+    (item) => item.id === clientState.activeRechargeOrderId,
+  );
+  if (!order) throw new Error("充值订单不存在");
+  return order;
+}
+
+function rechargeClientResult(business, clientState, order, scene) {
+  return {
+    business,
+    client: {
+      ...clientState,
+      scene,
+      activeRechargeOrderId: order.id,
+    },
+    order,
+  };
+}
+
+export function createClientRechargeOrder(
+  businessState,
+  clientState,
+  baseAmount,
+  nowIso,
+) {
+  const result = createRechargeOrder(
+    businessState,
+    clientState.userId,
+    baseAmount,
+    nowIso,
+  );
+  return {
+    ...rechargeClientResult(
+      result.state,
+      clientState,
+      result.order,
+      "RECHARGE_ORDER",
+    ),
+    created: result.created,
+  };
+}
+
+export function detectClientRechargeOrder(
+  businessState,
+  clientState,
+  receivedAmount,
+  txHash,
+  nowIso,
+) {
+  const current = currentRechargeOrder(businessState, clientState);
+  const business = detectRechargeOrder(
+    businessState,
+    current.id,
+    receivedAmount,
+    txHash,
+    nowIso,
+  );
+  const order = currentRechargeOrder(business, clientState);
+  return rechargeClientResult(
+    business,
+    clientState,
+    order,
+    order.status === "DETECTED" ? "RECHARGE_ORDER" : "RECHARGE_RESULT",
+  );
+}
+
+export function confirmClientRechargeOrder(
+  businessState,
+  clientState,
+  nowIso,
+) {
+  const current = currentRechargeOrder(businessState, clientState);
+  const business = confirmRechargeOrder(businessState, current.id, nowIso);
+  const order = currentRechargeOrder(business, clientState);
+  return rechargeClientResult(
+    business,
+    clientState,
+    order,
+    "RECHARGE_RESULT",
+  );
+}
+
+export function cancelClientRechargeOrder(
+  businessState,
+  clientState,
+  nowIso,
+) {
+  const current = currentRechargeOrder(businessState, clientState);
+  const business = cancelRechargeOrder(businessState, current.id, nowIso);
+  const order = currentRechargeOrder(business, clientState);
+  return rechargeClientResult(
+    business,
+    clientState,
+    order,
+    "RECHARGE_RESULT",
+  );
+}
+
+export function expireClientRechargeOrders(
+  businessState,
+  clientState,
+  nowIso,
+) {
+  const business = expireRechargeOrders(businessState, nowIso);
+  const order = currentRechargeOrder(business, clientState);
+  return rechargeClientResult(
+    business,
+    clientState,
+    order,
+    order.status === "EXPIRED" ? "RECHARGE_RESULT" : clientState.scene,
+  );
 }
 
 function createServiceOrder(

@@ -19,19 +19,28 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import { getRemainingSeconds } from "./prototype-state.mjs";
 import { BotMessage, type InlineAction } from "./telegram-chat-ui";
 import { PersonalCenterScenes } from "./telegram-personal-center";
+import {
+  RechargeAmountScene,
+  RechargeOrderScene,
+  RechargeResultScene,
+} from "./telegram-recharge";
 import { getUserById, getUserDetail } from "./user-account-state.mjs";
 import {
   applyClientCoupon,
+  cancelClientRechargeOrder,
   cancelClientOrder,
   completeClientPayment,
+  confirmClientRechargeOrder,
+  createClientRechargeOrder,
   createPendingOrder,
   createRenewalOrder,
   createTelegramClientState,
   createUpgradeOrder,
   getApplicablePackages,
   getClientNumbers,
+  detectClientRechargeOrder,
+  expireClientRechargeOrders,
   navigateClientScene,
-  rechargeClientBalance,
   receiveMockCode,
 } from "./telegram-client-state.mjs";
 
@@ -42,7 +51,7 @@ type TelegramClientState = ReturnType<typeof createTelegramClientState> & {
 
 type ClientProps = {
   businessState: any;
-  setBusinessState: (value: any) => void;
+  setBusinessState: Dispatch<SetStateAction<any>>;
   clientState: TelegramClientState;
   setClientState: Dispatch<SetStateAction<TelegramClientState>>;
   nowIso: string;
@@ -424,61 +433,6 @@ function CouponScene({
         />
       </label>
       <p className="tg-hint">演示有效优惠码：QTDAY10，固定减免 10U。</p>
-    </BotMessage>
-  );
-}
-
-function RechargeScene({
-  balance,
-  customAmount,
-  setCustomAmount,
-  frozen,
-  returnScene,
-  nowIso,
-  onRecharge,
-  onNavigate,
-}: any) {
-  const returnToOrder = returnScene === "ORDER_PENDING";
-  return (
-    <BotMessage
-      nowIso={nowIso}
-      onNavigate={onNavigate}
-      actions={[
-        ...[10, 50, 100, 200].map((amount) => ({
-          label: `${amount}U`,
-          disabled: frozen,
-          onClick: () => onRecharge(amount),
-        })),
-        {
-          label: "模拟充值100U",
-          disabled: frozen,
-          onClick: () => onRecharge(100),
-          tone: "accent" as const,
-        },
-        {
-          label: returnToOrder ? "返回订单" : "返回个人中心",
-          scene: returnToOrder ? "ORDER_PENDING" : "PERSONAL_CENTER",
-        },
-      ]}
-    >
-      <h3>💰 余额充值</h3>
-      <p>当前余额：<strong>{money(balance)}</strong></p>
-      {frozen && <p className="tg-frozen-notice">账户已冻结，请联系客服</p>}
-      <p>请选择充值金额，或输入自定义金额：</p>
-      <label className="tg-input-label">
-        <span>自定义金额</span>
-        <div className="tg-inline-input">
-          <input
-            type="number"
-            min={1}
-            disabled={frozen}
-            value={customAmount}
-            onChange={(event) => setCustomAmount(event.target.value)}
-            placeholder="输入U金额"
-          />
-          <button disabled={frozen} onClick={() => onRecharge(Number(customAmount))}>充值</button>
-        </div>
-      </label>
     </BotMessage>
   );
 }
@@ -997,7 +951,6 @@ export default function TelegramClientPrototype({
   const [keyboardOpen, setKeyboardOpen] = useState(true);
   const [toast, setToast] = useState("");
   const [couponCode, setCouponCode] = useState("");
-  const [customRecharge, setCustomRecharge] = useState("");
   const [loading, setLoading] = useState("");
   const [codePhase, setCodePhase] = useState("CONNECTING");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1019,6 +972,17 @@ export default function TelegramClientPrototype({
   );
   const currentUser = getUserById(businessState, clientState.userId);
   const userDetail = getUserDetail(businessState, clientState.userId);
+  const personalDetail = userDetail
+    ? {
+        ...userDetail,
+        rechargeOrders: businessState.rechargeOrders
+          .filter((item: any) => item.userId === clientState.userId)
+          .map((item: any) => ({
+            ...item,
+            network: businessState.rechargeSettings.network,
+          })),
+      }
+    : null;
   const balance = currentUser?.balance ?? 0;
   const ownedRentals = businessState.rentals.filter(
     (item: any) =>
@@ -1028,6 +992,9 @@ export default function TelegramClientPrototype({
   );
   const clientOrders = businessState.rentals.filter(
     (item: any) => item.userName === "telegram_demo",
+  );
+  const activeRechargeOrder = businessState.rechargeOrders.find(
+    (item: any) => item.id === clientState.activeRechargeOrderId,
   );
   const applicablePackages = selectedNumber
     ? getApplicablePackages(businessState.packages, selectedNumber.id)
@@ -1127,16 +1094,77 @@ export default function TelegramClientPrototype({
     }
   };
 
-  const recharge = (amount: number) => {
+  const createRecharge = (amount: number) => {
     try {
-      setBusinessState(rechargeClientBalance(businessState, amount, nowIso));
-      setClientState((current: any) => ({
+      const result = createClientRechargeOrder(
+        businessState,
+        clientState,
+        amount,
+        nowIso,
+      );
+      setBusinessState(result.business);
+      setClientState({
+        ...result.client,
+        lastUserMessage: `充值 ${amount}U`,
+      });
+      if (!result.created) setToast("已恢复尚未完成的充值订单");
+    } catch (error: any) {
+      setToast(error.message);
+    }
+  };
+
+  const refreshRecharge = () => {
+    try {
+      const result = expireClientRechargeOrders(
+        businessState,
+        clientState,
+        nowIso,
+      );
+      setBusinessState(result.business);
+      setClientState(result.client);
+      setToast(result.order.status === "PENDING" ? "暂未检测到到账" : "订单状态已更新");
+    } catch (error: any) {
+      setToast(error.message);
+    }
+  };
+
+  const simulateRecharge = () => {
+    if (!activeRechargeOrder) return;
+    const mockHash = `mock-${activeRechargeOrder.rechargeNo.toLowerCase()}`;
+    try {
+      setBusinessState((current: any) =>
+        detectClientRechargeOrder(
+          current,
+          clientState,
+          activeRechargeOrder.payableAmount,
+          mockHash,
+          nowIso,
+        ).business
+      );
+      setBusinessState((current: any) =>
+        confirmClientRechargeOrder(current, clientState, nowIso).business
+      );
+      setClientState((current) => ({
         ...current,
-        scene: "RECHARGE",
-        lastUserMessage: `模拟充值 ${amount}U`,
+        scene: "RECHARGE_RESULT",
+        lastUserMessage: "模拟到账",
       }));
-      setCustomRecharge("");
-      setToast(`模拟充值成功，余额增加 ${money(amount)}`);
+      setToast("已模拟链上到账并完成确认");
+    } catch (error: any) {
+      setToast(error.message);
+    }
+  };
+
+  const cancelRecharge = () => {
+    try {
+      const result = cancelClientRechargeOrder(
+        businessState,
+        clientState,
+        nowIso,
+      );
+      setBusinessState(result.business);
+      setClientState(result.client);
+      setToast("充值订单已取消");
     } catch (error: any) {
       setToast(error.message);
     }
@@ -1379,7 +1407,7 @@ export default function TelegramClientPrototype({
           ].includes(clientState.scene) && (
             <PersonalCenterScenes
               scene={clientState.scene}
-              detail={userDetail}
+              detail={personalDetail}
               nowIso={nowIso}
               page={clientState.recordPage}
               onPage={(recordPage: number) =>
@@ -1472,15 +1500,43 @@ export default function TelegramClientPrototype({
             />
           )}
           {clientState.scene === "RECHARGE" && (
-            <RechargeScene
+            <RechargeAmountScene
               balance={balance}
-              customAmount={customRecharge}
-              setCustomAmount={setCustomRecharge}
               frozen={currentUser?.status === "FROZEN"}
-              returnScene={clientState.rechargeReturnScene}
+              settings={businessState.rechargeSettings}
+              onCreate={createRecharge}
+              onBack={() => navigate(
+                clientState.rechargeReturnScene,
+                clientState.rechargeReturnScene === "ORDER_PENDING"
+                  ? "返回订单"
+                  : "返回个人中心",
+              )}
+            />
+          )}
+          {clientState.scene === "RECHARGE_ORDER" && activeRechargeOrder && (
+            <RechargeOrderScene
+              order={activeRechargeOrder}
+              settings={businessState.rechargeSettings}
               nowIso={nowIso}
-              onRecharge={recharge}
-              onNavigate={navigate}
+              onCopyAddress={copyValue}
+              onCopyAmount={copyValue}
+              onRefresh={refreshRecharge}
+              onSimulate={simulateRecharge}
+              onCancel={cancelRecharge}
+              onBack={() => navigate(
+                clientState.rechargeReturnScene,
+                clientState.rechargeReturnScene === "ORDER_PENDING"
+                  ? "返回订单"
+                  : "返回个人中心",
+              )}
+            />
+          )}
+          {clientState.scene === "RECHARGE_RESULT" && activeRechargeOrder && (
+            <RechargeResultScene
+              order={activeRechargeOrder}
+              balance={balance}
+              onViewRecords={() => navigate("RECHARGE_RECORDS", "查看充值记录")}
+              onReturn={() => navigate("PERSONAL_CENTER", "返回个人中心")}
             />
           )}
           {["BALANCE_PAYMENT", "BALANCE_INSUFFICIENT"].includes(

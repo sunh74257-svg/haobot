@@ -14,12 +14,17 @@ import {
 } from "../app/user-account-state.mjs";
 import {
   applyClientCoupon,
+  cancelClientRechargeOrder,
   cancelClientOrder,
   completeClientPayment,
+  confirmClientRechargeOrder,
+  createClientRechargeOrder,
   createPendingOrder,
   createRenewalOrder,
   createTelegramClientState,
   createUpgradeOrder,
+  detectClientRechargeOrder,
+  expireClientRechargeOrders,
   getApplicablePackages,
   getClientNumbers,
   loadPersistedPrototype,
@@ -1474,4 +1479,84 @@ test("paid upgrade changes a limited rental to unlimited", () => {
   assert.equal(upgraded.packageMode, "UNLIMITED");
   assert.equal(upgraded.totalUsageCount, null);
   assert.equal(upgraded.rentalStatus, "ACTIVE");
+});
+
+test("creating a recharge order opens the exact-amount scene", () => {
+  const result = createClientRechargeOrder(
+    createPrototypeState(),
+    createTelegramClientState(),
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+
+  assert.equal(result.client.scene, "RECHARGE_ORDER");
+  assert.equal(result.client.activeRechargeOrderId, result.order.id);
+  assert.equal(result.order.payableAmount, 100.01);
+});
+
+test("recharge adapters preserve the rental-order return target", () => {
+  const client = navigateClientScene(
+    { ...createTelegramClientState(), scene: "ORDER_PENDING" },
+    "RECHARGE",
+    "余额充值",
+  );
+  const created = createClientRechargeOrder(
+    createPrototypeState(),
+    client,
+    50,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectClientRechargeOrder(
+    created.business,
+    created.client,
+    created.order.payableAmount,
+    "0xclient-recharge-test",
+    "2026-07-30T08:26:00Z",
+  );
+  const confirmed = confirmClientRechargeOrder(
+    detected.business,
+    detected.client,
+    "2026-07-30T08:26:10Z",
+  );
+
+  assert.equal(confirmed.order.status, "SUCCESS");
+  assert.equal(confirmed.client.scene, "RECHARGE_RESULT");
+  assert.equal(confirmed.client.activeRechargeOrderId, created.order.id);
+  assert.equal(confirmed.client.rechargeReturnScene, "ORDER_PENDING");
+});
+
+test("cancelling a recharge order opens a result without losing its reference", () => {
+  const created = createClientRechargeOrder(
+    createPrototypeState(),
+    createTelegramClientState(),
+    200,
+    "2026-07-30T08:25:40Z",
+  );
+  const cancelled = cancelClientRechargeOrder(
+    created.business,
+    created.client,
+    "2026-07-30T08:26:00Z",
+  );
+
+  assert.equal(cancelled.order.status, "CANCELLED");
+  assert.equal(cancelled.client.scene, "RECHARGE_RESULT");
+  assert.equal(cancelled.client.activeRechargeOrderId, created.order.id);
+});
+
+test("refreshing an expired recharge order restores its result scene", () => {
+  const created = createClientRechargeOrder(
+    createPrototypeState(),
+    createTelegramClientState(),
+    500,
+    "2026-07-30T08:25:40Z",
+  );
+  const expired = expireClientRechargeOrders(
+    created.business,
+    created.client,
+    "2026-07-30T08:40:40Z",
+  );
+
+  assert.equal(expired.order.status, "EXPIRED");
+  assert.equal(expired.client.scene, "RECHARGE_RESULT");
+  assert.equal(expired.client.activeRechargeOrderId, created.order.id);
 });

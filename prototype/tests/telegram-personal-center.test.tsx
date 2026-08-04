@@ -21,6 +21,7 @@ const detail = {
   activeRentalCount: 1,
   assetPurchases: [],
   rechargeRecords: [],
+  rechargeOrders: [],
   accountTransactions: [],
 };
 
@@ -75,4 +76,46 @@ test("missing personal-center user renders an error and can return home", () => 
   assert.match(renderToStaticMarkup(scene), /无法加载个人中心/);
   clickAction(botMessage, "🏠 返回首页");
   assert.deepEqual(navigations, [["HOME", "🏠 返回首页"]]);
+});
+
+test("recharge history renders pending and successful recharge orders", () => {
+  const scene = PersonalCenterScenes({
+    scene: "RECHARGE_RECORDS",
+    detail: {
+      ...detail,
+      rechargeOrders: [
+        {
+          id: 2,
+          rechargeNo: "GYRECH-PENDING",
+          payableAmount: 100.01,
+          receivedAmount: null,
+          status: "PENDING",
+          network: "TRC20",
+          txHash: null,
+          createdAt: nowIso,
+        },
+        {
+          id: 3,
+          rechargeNo: "GYRECH-SUCCESS",
+          payableAmount: 200.02,
+          receivedAmount: 200.02,
+          status: "SUCCESS",
+          network: "TRC20",
+          txHash: "0x1234567890abcdef",
+          createdAt: nowIso,
+        },
+      ],
+    },
+    nowIso,
+    page: 1,
+    onPage: () => {},
+    onNavigate: () => {},
+  });
+
+  const markup = renderToStaticMarkup(scene);
+  assert.match(markup, /GYRECH-PENDING/);
+  assert.match(markup, /待到账/);
+  assert.match(markup, /GYRECH-SUCCESS/);
+  assert.match(markup, /200\.02U/);
+  assert.match(markup, /0x123456…abcdef/);
 });
