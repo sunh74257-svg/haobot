@@ -9,7 +9,6 @@ import {
 import {
   CLIENT_USER_ID,
   chargeUserBalance,
-  rechargeUserBalance,
   RECHARGE_EFFECTS_REVIEW_KIND,
 } from "./user-account-state.mjs";
 
@@ -878,14 +877,6 @@ export function applyClientCoupon(businessState, orderId, code) {
   return business;
 }
 
-export function rechargeClientBalance(businessState, amount, nowIso) {
-  return rechargeUserBalance(businessState, CLIENT_USER_ID, {
-    amount,
-    method: "MOCK",
-    nowIso,
-  });
-}
-
 function currentRechargeOrder(businessState, clientState) {
   const order = businessState.rechargeOrders.find(
     (item) => item.id === clientState.activeRechargeOrderId,
@@ -966,6 +957,28 @@ export function confirmClientRechargeOrder(
     clientState,
     order,
     "RECHARGE_RESULT",
+  );
+}
+
+export function settleClientRechargeOrder(
+  businessState,
+  clientState,
+  receivedAmount,
+  txHash,
+  nowIso,
+) {
+  const detected = detectClientRechargeOrder(
+    businessState,
+    clientState,
+    receivedAmount,
+    txHash,
+    nowIso,
+  );
+  if (detected.order.status !== "DETECTED") return detected;
+  return confirmClientRechargeOrder(
+    detected.business,
+    detected.client,
+    nowIso,
   );
 }
 

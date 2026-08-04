@@ -137,8 +137,8 @@ export function RechargeOrderScene({
   const complete = ["SUCCESS", "EXPIRED", "CANCELLED", "REVIEW"].includes(
     order.status,
   );
-  const pending = order.status === "PENDING";
   const remaining = getRemainingSeconds(order.expiresAt, nowIso);
+  const pending = order.status === "PENDING" && remaining > 0;
   const exactAmount = amountLabel(order.payableAmount);
   const actions: InlineAction[] = [
     {
@@ -180,18 +180,23 @@ export function RechargeResultScene({
   balance,
   onViewRecords,
   onReturn,
+  returnLabel = "返回个人中心",
 }: {
   order: RechargeOrder;
   balance: number;
   onViewRecords: () => void;
   onReturn: () => void;
+  returnLabel?: string;
 }) {
   const successful = order.status === "SUCCESS";
   const actions: InlineAction[] = [
+    { label: "刷新到账", disabled: true },
+    { label: "模拟到账", disabled: true },
+    { label: "取消充值", disabled: true },
     ...(successful
       ? [{ label: "查看充值记录", onClick: onViewRecords }]
       : []),
-    { label: "返回个人中心", tone: "accent", onClick: onReturn },
+    { label: returnLabel, tone: "accent", onClick: onReturn },
   ];
 
   return (

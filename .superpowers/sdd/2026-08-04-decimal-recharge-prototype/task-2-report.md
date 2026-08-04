@@ -41,3 +41,19 @@ Implemented the Telegram client recharge prototype with a shared TRC20 address a
 
 - `react-test-renderer` emits its upstream React deprecation notice during tests, but the requested version works and all tests pass.
 - `npm install` reports 18 existing dependency audit findings (1 low, 4 moderate, 13 high); dependency remediation was outside Task 2 scope.
+
+## Fix round 1
+
+Addressed all open review findings:
+
+- Terminal success, cancelled, and expired scenes now preserve the exact action names `刷新到账`, `模拟到账`, and `取消充值` as disabled controls.
+- The result return action now follows `rechargeReturnScene`, including `返回订单` back to `ORDER_PENDING` when recharge began from a pending rental order.
+- Added `settleClientRechargeOrder`, which performs detection and confirms only a genuinely `DETECTED` order. The Telegram client uses one functional business-state update for this atomic result.
+- Recharge orders with zero remaining time disable simulation and cancellation before refresh transitions them to `EXPIRED`.
+- Removed the obsolete `rechargeClientBalance` export and migrated legacy client-state test funding to the Task 1 exact-amount order flow.
+- Added real `TelegramClientPrototype` renderer tests for success, cancellation, dynamic return routing, and expiry refresh behavior.
+
+Fix-round verification:
+
+- Focused Task 2 tests: 54 passed, 0 failed.
+- `npm test`: typecheck passed, production build passed, 127 tests passed, 0 failed.

@@ -29,8 +29,8 @@ import {
   getClientNumbers,
   loadPersistedPrototype,
   navigateClientScene,
-  rechargeClientBalance,
   receiveMockCode,
+  settleClientRechargeOrder,
   serializePrototype,
 } from "../app/telegram-client-state.mjs";
 
@@ -132,6 +132,23 @@ function appendSecondSuccessRecharge(business) {
   });
   user.balance = order.receivedAmount;
   return order;
+}
+
+function fundClientBalance(business, amount, nowIso) {
+  const created = createRechargeOrder(
+    business,
+    CLIENT_USER_ID,
+    amount,
+    nowIso,
+  );
+  const detected = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    `mock-${created.order.rechargeNo.toLowerCase()}`,
+    nowIso,
+  );
+  return confirmRechargeOrder(detected, created.order.id, nowIso);
 }
 
 function appendPersistenceTestUsers(state, count) {
@@ -1183,23 +1200,23 @@ test("invalid coupon leaves the order unchanged", () => {
   assert.equal(pending.order.payableAmount, 65);
 });
 
-test("recharge adds shared balance plus recharge and ledger records", () => {
+test("Task 1 recharge flow adds shared balance plus recharge and ledger records", () => {
   const business = createPrototypeState();
-  const next = rechargeClientBalance(business, 100, business.now);
+  const next = fundClientBalance(business, 100, business.now);
 
-  assert.equal(getUserById(next, CLIENT_USER_ID).balance, 100);
-  assert.equal(next.rechargeRecords.at(-1).amount, 100);
+  assert.equal(getUserById(next, CLIENT_USER_ID).balance, 100.01);
+  assert.equal(next.rechargeRecords.at(-1).amount, 100.01);
   assert.equal(next.accountTransactions.at(-1).type, "RECHARGE");
   assert.equal(getUserById(business, CLIENT_USER_ID).balance, 0);
   assert.throws(
-    () => rechargeClientBalance(next, 0, business.now),
-    /金额必须大于0/,
+    () => createRechargeOrder(next, CLIENT_USER_ID, 0, business.now),
+    /充值金额无效/,
   );
 });
 
 test("balance payment deducts shared balance, records it, and activates the rental", () => {
   const nowIso = "2026-07-30T08:25:40Z";
-  const funded = rechargeClientBalance(createPrototypeState(), 100, nowIso);
+  const funded = fundClientBalance(createPrototypeState(), 100, nowIso);
   const pending = createPendingOrder(
     funded,
     createTelegramClientState(),
@@ -1220,7 +1237,10 @@ test("balance payment deducts shared balance, records it, and activates the rent
   );
   const number = result.business.numbers.find((item) => item.id === 16);
 
-  assert.equal(getUserById(result.business, CLIENT_USER_ID).balance, 35);
+  assert.equal(
+    Number(getUserById(result.business, CLIENT_USER_ID).balance.toFixed(2)),
+    35.01,
+  );
   assert.equal(result.business.accountTransactions.at(-1).type, "BALANCE_PAYMENT");
   assert.equal(result.business.accountTransactions.at(-1).amount, -65);
   assert.equal(
@@ -1260,7 +1280,7 @@ test("balance payment rejects an insufficient balance", () => {
 
 test("balance payment rejects an order owned by another user", () => {
   const initial = createPrototypeState();
-  const business = rechargeClientBalance(
+  const business = fundClientBalance(
     initial,
     100,
     "2026-07-30T08:25:40Z",
@@ -1278,7 +1298,7 @@ test("balance payment rejects an order owned by another user", () => {
       ),
     /无权支付/,
   );
-  assert.equal(getUserById(business, CLIENT_USER_ID).balance, 100);
+  assert.equal(getUserById(business, CLIENT_USER_ID).balance, 100.01);
   assert.equal(
     business.accountTransactions.length,
     initial.accountTransactions.length + 1,
@@ -1320,7 +1340,7 @@ test("fully discounted balance payment records a zero-value ledger row", () => {
 
 test("successful code receipt consumes one limited quota and records usage", () => {
   const nowIso = "2026-07-30T08:25:40Z";
-  const funded = rechargeClientBalance(createPrototypeState(), 100, nowIso);
+  const funded = fundClientBalance(createPrototypeState(), 100, nowIso);
   const pending = createPendingOrder(
     funded,
     createTelegramClientState(),
@@ -1407,7 +1427,7 @@ test("upgrade rejects a rental owned by another user", () => {
 });
 
 function createActiveClientRental(nowIso = "2026-07-30T08:25:40Z") {
-  const funded = rechargeClientBalance(createPrototypeState(), 500, nowIso);
+  const funded = fundClientBalance(createPrototypeState(), 500, nowIso);
   const pending = createPendingOrder(
     funded,
     createTelegramClientState(),
@@ -1559,4 +1579,25 @@ test("refreshing an expired recharge order restores its result scene", () => {
   assert.equal(expired.order.status, "EXPIRED");
   assert.equal(expired.client.scene, "RECHARGE_RESULT");
   assert.equal(expired.client.activeRechargeOrderId, created.order.id);
+});
+
+test("atomic recharge settlement stops at review when a stale pending order expired", () => {
+  const created = createClientRechargeOrder(
+    createPrototypeState(),
+    createTelegramClientState(),
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+
+  const settled = settleClientRechargeOrder(
+    created.business,
+    created.client,
+    created.order.payableAmount,
+    "mock-stale-pending-order",
+    "2026-07-30T08:40:40Z",
+  );
+
+  assert.equal(settled.order.status, "REVIEW");
+  assert.equal(settled.client.scene, "RECHARGE_RESULT");
+  assert.equal(getUserById(settled.business, CLIENT_USER_ID).balance, 0);
 });

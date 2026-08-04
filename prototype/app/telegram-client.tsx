@@ -30,7 +30,6 @@ import {
   cancelClientRechargeOrder,
   cancelClientOrder,
   completeClientPayment,
-  confirmClientRechargeOrder,
   createClientRechargeOrder,
   createPendingOrder,
   createRenewalOrder,
@@ -38,10 +37,10 @@ import {
   createUpgradeOrder,
   getApplicablePackages,
   getClientNumbers,
-  detectClientRechargeOrder,
   expireClientRechargeOrders,
   navigateClientScene,
   receiveMockCode,
+  settleClientRechargeOrder,
 } from "./telegram-client-state.mjs";
 
 type TelegramClientState = ReturnType<typeof createTelegramClientState> & {
@@ -1132,24 +1131,23 @@ export default function TelegramClientPrototype({
     if (!activeRechargeOrder) return;
     const mockHash = `mock-${activeRechargeOrder.rechargeNo.toLowerCase()}`;
     try {
-      setBusinessState((current: any) =>
-        detectClientRechargeOrder(
-          current,
-          clientState,
-          activeRechargeOrder.payableAmount,
-          mockHash,
-          nowIso,
-        ).business
+      const result = settleClientRechargeOrder(
+        businessState,
+        clientState,
+        activeRechargeOrder.payableAmount,
+        mockHash,
+        nowIso,
       );
-      setBusinessState((current: any) =>
-        confirmClientRechargeOrder(current, clientState, nowIso).business
-      );
-      setClientState((current) => ({
-        ...current,
-        scene: "RECHARGE_RESULT",
+      setBusinessState(() => result.business);
+      setClientState({
+        ...result.client,
         lastUserMessage: "模拟到账",
-      }));
-      setToast("已模拟链上到账并完成确认");
+      });
+      setToast(
+        result.order.status === "SUCCESS"
+          ? "已模拟链上到账并完成确认"
+          : "到账已进入人工复核",
+      );
     } catch (error: any) {
       setToast(error.message);
     }
@@ -1536,7 +1534,17 @@ export default function TelegramClientPrototype({
               order={activeRechargeOrder}
               balance={balance}
               onViewRecords={() => navigate("RECHARGE_RECORDS", "查看充值记录")}
-              onReturn={() => navigate("PERSONAL_CENTER", "返回个人中心")}
+              returnLabel={
+                clientState.rechargeReturnScene === "ORDER_PENDING"
+                  ? "返回订单"
+                  : "返回个人中心"
+              }
+              onReturn={() => navigate(
+                clientState.rechargeReturnScene,
+                clientState.rechargeReturnScene === "ORDER_PENDING"
+                  ? "返回订单"
+                  : "返回个人中心",
+              )}
             />
           )}
           {["BALANCE_PAYMENT", "BALANCE_INSUFFICIENT"].includes(
