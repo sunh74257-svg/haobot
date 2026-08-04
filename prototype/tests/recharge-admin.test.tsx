@@ -190,8 +190,8 @@ test("saving recharge settings preserves a concurrently changed business time", 
   await act(async () => findButtonByText(renderer.root, "充值配置").props.onClick());
   const values: Record<string, string> = {
     "统一收款地址": "TSharedDemoRechargeAddress999999",
-    "最低充值金额": "20",
-    "最高充值金额": "20000",
+    "最低充值金额": "10",
+    "最高充值金额": "10000",
     "订单有效分钟数": "30",
     "到账确认数": "19",
   };
@@ -208,8 +208,8 @@ test("saving recharge settings preserves a concurrently changed business time", 
   assert.deepEqual(latestState.rechargeSettings, {
     network: "TRC20",
     receivingAddress: "TSharedDemoRechargeAddress999999",
-    minBaseAmount: 20,
-    maxBaseAmount: 20000,
+    minBaseAmount: 10,
+    maxBaseAmount: 10000,
     expiryMinutes: 30,
     decimalPrecision: 2,
     requiredConfirmations: 19,
@@ -239,4 +239,35 @@ test("settings form rejects invalid integer ranges before updating state", async
 
   assert.match(textContent(renderer.root), /收款地址不能为空/);
   assert.deepEqual(latestState.rechargeSettings, initialState.rechargeSettings);
+});
+
+test("settings form rejects recharge amounts outside 10 through 10000 and decimals", async (t) => {
+  const invalidCases = [
+    { label: "最低充值金额", value: "9", message: /10 到 10000/ },
+    { label: "最低充值金额", value: "10001", message: /10 到 10000/ },
+    { label: "最高充值金额", value: "9", message: /10 到 10000/ },
+    { label: "最高充值金额", value: "10001", message: /10 到 10000/ },
+    { label: "最低充值金额", value: "10.5", message: /整数/ },
+    { label: "最高充值金额", value: "999.5", message: /整数/ },
+  ];
+
+  for (const invalidCase of invalidCases) {
+    await t.test(`${invalidCase.label} rejects ${invalidCase.value}`, async () => {
+      const initialState = createPrototypeState();
+      let latestState = initialState;
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <BackendHarness initialState={initialState} capture={(state) => { latestState = state; }} />,
+        );
+      });
+      await act(async () => findButtonByText(renderer.root, "充值配置").props.onClick());
+      const input = renderer.root.findByProps({ "aria-label": invalidCase.label });
+      await act(async () => input.props.onChange({ target: { value: invalidCase.value } }));
+      await act(async () => findButtonByText(renderer.root, "保存配置").props.onClick());
+
+      assert.match(textContent(renderer.root), invalidCase.message);
+      assert.deepEqual(latestState.rechargeSettings, initialState.rechargeSettings);
+    });
+  }
 });

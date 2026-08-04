@@ -301,11 +301,14 @@ export function RechargeSettingsPanel({ state, setState, setToast }: RechargePan
     const expiryMinutes = Number(draft.expiryMinutes);
     const requiredConfirmations = Number(draft.requiredConfirmations);
     if (!draft.receivingAddress.trim()) return setError("收款地址不能为空");
-    if (!Number.isInteger(minBaseAmount) || minBaseAmount < 1) {
-      return setError("最低充值金额必须为大于等于 1 的整数");
+    if (!Number.isInteger(minBaseAmount) || minBaseAmount < 10 || minBaseAmount > 10000) {
+      return setError("最低充值金额必须为 10 到 10000 的整数");
     }
-    if (!Number.isInteger(maxBaseAmount) || maxBaseAmount <= minBaseAmount) {
-      return setError("最高充值金额必须为大于最低金额的整数");
+    if (!Number.isInteger(maxBaseAmount) || maxBaseAmount < 10 || maxBaseAmount > 10000) {
+      return setError("最高充值金额必须为 10 到 10000 的整数");
+    }
+    if (maxBaseAmount <= minBaseAmount) {
+      return setError("最高充值金额必须大于最低充值金额");
     }
     if (!Number.isInteger(expiryMinutes) || expiryMinutes < 1 || expiryMinutes > 1440) {
       return setError("订单有效分钟数必须为 1 到 1440 的整数");
