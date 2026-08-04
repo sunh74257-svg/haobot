@@ -268,6 +268,17 @@ function isRechargeOrderRow(row) {
       row.reviewKind === null ||
       row.reviewKind === RECHARGE_EFFECTS_REVIEW_KIND
     ) &&
+    (
+      row.previousStatus === undefined ||
+      row.previousStatus === null ||
+      [
+        "PENDING",
+        "DETECTED",
+        "CONFIRMING",
+        "SUCCESS",
+        "EXPIRED",
+      ].includes(row.previousStatus)
+    ) &&
     isTimestamp(row.createdAt) &&
     isTimestamp(row.expiresAt) &&
     isNullableTimestamp(row.detectedAt) &&
@@ -287,11 +298,16 @@ function hasNoReviewKind(row) {
   return row.reviewKind === undefined || row.reviewKind === null;
 }
 
+function hasNoPreviousStatus(row) {
+  return row.previousStatus === undefined || row.previousStatus === null;
+}
+
 function hasNoTerminalFields(row) {
   return row.confirmedAt === null &&
     row.cancelledAt === null &&
     row.reviewReason === null &&
     hasNoReviewKind(row) &&
+    hasNoPreviousStatus(row) &&
     row.reviewedAt === null;
 }
 
@@ -315,6 +331,7 @@ function isRechargeOrderStatusMatrixValid(row) {
       row.cancelledAt === null &&
       row.reviewReason === null &&
       hasNoReviewKind(row) &&
+      hasNoPreviousStatus(row) &&
       row.reviewedAt === null;
   }
   if (row.status === "REVIEW") {
@@ -324,10 +341,17 @@ function isRechargeOrderStatusMatrixValid(row) {
       row.receivedAmount > 0 &&
       isNormalizedTxHash(row.txHash) &&
       isTimestamp(row.detectedAt);
+    const preservesSuccessfulAudit =
+      row.reviewKind === RECHARGE_EFFECTS_REVIEW_KIND &&
+      row.previousStatus === "SUCCESS";
     return (hasNoDetection || hasCompleteDetection) &&
       isNonEmptyString(row.reviewReason) &&
       isTimestamp(row.reviewedAt) &&
-      row.confirmedAt === null &&
+      (
+        preservesSuccessfulAudit
+          ? isTimestamp(row.confirmedAt)
+          : row.confirmedAt === null
+      ) &&
       row.cancelledAt === null;
   }
   if (row.status === "EXPIRED") {
@@ -339,6 +363,7 @@ function isRechargeOrderStatusMatrixValid(row) {
       row.confirmedAt === null &&
       row.reviewReason === null &&
       hasNoReviewKind(row) &&
+      hasNoPreviousStatus(row) &&
       row.reviewedAt === null;
   }
   return false;
@@ -347,6 +372,7 @@ function isRechargeOrderStatusMatrixValid(row) {
 function isQuarantinedRechargeReview(order) {
   return order.status === "REVIEW" &&
     order.reviewKind === RECHARGE_EFFECTS_REVIEW_KIND &&
+    ["DETECTED", "CONFIRMING", "SUCCESS"].includes(order.previousStatus) &&
     hasExactDetectedPayment(order);
 }
 
@@ -481,12 +507,11 @@ function hasValidRechargeCollections(business) {
   return true;
 }
 
-function getQuarantinedUserIds(business) {
-  const userIds = new Set();
+function getQuarantinedBalanceContexts(business) {
+  const contexts = new Map();
   for (const order of business.rechargeOrders.filter(
     isQuarantinedRechargeReview,
   )) {
-    userIds.add(order.userId);
     const records = business.rechargeRecords.filter(
       (record) =>
         record.method === "TRC20" &&
@@ -496,34 +521,98 @@ function getQuarantinedUserIds(business) {
       order.rechargeNo,
       ...records.map((record) => record.rechargeNo),
     ]);
-    for (const record of records) userIds.add(record.userId);
-    for (const transaction of business.accountTransactions) {
-      if (referenceNumbers.has(transaction.referenceNo)) {
-        userIds.add(transaction.userId);
-      }
+    const relatedTransactions = business.accountTransactions.filter(
+      (transaction) => referenceNumbers.has(transaction.referenceNo),
+    );
+    const affectedUserIds = new Set([
+      order.userId,
+      ...records.map((record) => record.userId),
+      ...relatedTransactions.map((transaction) => transaction.userId),
+    ]);
+    const eventAt = [
+      order.detectedAt,
+      order.confirmedAt,
+      ...records.map((record) => record.createdAt),
+      ...relatedTransactions.map((transaction) => transaction.createdAt),
+      order.reviewedAt,
+    ].filter(isTimestamp).sort()[0];
+    for (const userId of affectedUserIds) {
+      const userContexts = contexts.get(userId) ?? [];
+      userContexts.push({
+        amount: order.receivedAmount,
+        eventAt,
+        referenceNumbers,
+      });
+      contexts.set(userId, userContexts);
     }
   }
-  return userIds;
+  return contexts;
+}
+
+function expandQuarantinedBalances(balances, amount) {
+  const expanded = new Set();
+  for (const balance of balances) {
+    for (const candidate of [
+      roundMoney(balance - amount),
+      balance,
+      roundMoney(balance + amount),
+    ]) {
+      if (candidate >= 0) expanded.add(candidate);
+    }
+  }
+  return expanded;
 }
 
 function hasConsistentAccountBalances(business) {
-  const quarantinedUserIds = getQuarantinedUserIds(business);
+  const quarantinedContexts = getQuarantinedBalanceContexts(business);
   for (const user of business.users) {
-    if (quarantinedUserIds.has(user.userId)) continue;
-    let balance = 0;
-    for (const transaction of business.accountTransactions.filter(
+    const contexts = [...(quarantinedContexts.get(user.userId) ?? [])]
+      .sort((a, b) => a.eventAt.localeCompare(b.eventAt));
+    const transactions = business.accountTransactions.filter(
       (item) => item.userId === user.userId,
-    )) {
+    );
+    let balances = new Set([0]);
+    let contextIndex = 0;
+    let previousCreatedAt = null;
+    for (const transaction of transactions) {
       if (
-        transaction.beforeBalance !== balance ||
+        previousCreatedAt !== null &&
+        transaction.createdAt < previousCreatedAt
+      ) {
+        return false;
+      }
+      previousCreatedAt = transaction.createdAt;
+      while (
+        contextIndex < contexts.length &&
+        contexts[contextIndex].eventAt <= transaction.createdAt
+      ) {
+        balances = expandQuarantinedBalances(
+          balances,
+          contexts[contextIndex].amount,
+        );
+        contextIndex += 1;
+      }
+      const isRelated = contexts.some((context) =>
+        context.referenceNumbers.has(transaction.referenceNo)
+      );
+      if (isRelated) continue;
+      if (
+        !balances.has(transaction.beforeBalance) ||
         transaction.afterBalance !==
           transaction.beforeBalance + transaction.amount
       ) {
         return false;
       }
-      balance = transaction.afterBalance;
+      balances = new Set([transaction.afterBalance]);
     }
-    if (user.balance !== balance) return false;
+    while (contextIndex < contexts.length) {
+      balances = expandQuarantinedBalances(
+        balances,
+        contexts[contextIndex].amount,
+      );
+      contextIndex += 1;
+    }
+    if (!balances.has(user.balance)) return false;
   }
   return true;
 }

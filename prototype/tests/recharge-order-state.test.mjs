@@ -449,6 +449,11 @@ test("repeated success confirmation reviews missing idempotent side effects", ()
     created.order.id,
     "2026-07-30T08:26:10Z",
   );
+  const successfulOrder = structuredClone(
+    successful.rechargeOrders.find(
+      (item) => item.id === created.order.id,
+    ),
+  );
   successful.accountTransactions = successful.accountTransactions.filter(
     (item) => item.referenceNo !== created.order.rechargeNo,
   );
@@ -462,9 +467,42 @@ test("repeated success confirmation reviews missing idempotent side effects", ()
     (item) => item.id === created.order.id,
   );
 
-  assert.equal(order.status, "REVIEW");
-  assert.equal(order.confirmedAt, null);
-  assert.match(order.reviewReason, /充值记录副作用不一致/);
+  assert.deepEqual(order, {
+    ...successfulOrder,
+    status: "REVIEW",
+    reviewReason: "充值记录副作用不一致",
+    reviewKind: "RECHARGE_EFFECTS_INCONSISTENT",
+    reviewedAt: "2026-07-30T08:26:20Z",
+    previousStatus: "SUCCESS",
+  });
+
+  const restored = loadPersistedPrototype(
+    serializePrototype(reviewed, createTelegramClientState()),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+  assert.deepEqual(restored.business, reviewed);
+
+  const reReviewed = markRechargeOrderReview(
+    reviewed,
+    created.order.id,
+    "人工补充复核说明",
+    "2026-07-30T08:26:30Z",
+  );
+  assert.deepEqual(
+    reReviewed.rechargeOrders.find((item) => item.id === created.order.id),
+    {
+      ...order,
+      reviewReason: "人工补充复核说明",
+      reviewedAt: "2026-07-30T08:26:30Z",
+    },
+  );
+  const reRestored = loadPersistedPrototype(
+    serializePrototype(reReviewed, createTelegramClientState()),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+  assert.deepEqual(reRestored.business, reReviewed);
 });
 
 test("confirmation reviews an existing recharge record with conflicting fields", () => {

@@ -295,6 +295,51 @@ test("version 3 accepts only explicitly quarantined recharge review evidence", (
     fallbackClient,
   );
   assert.deepEqual(rejected.business, fallbackBusiness);
+
+  const unrelatedMutations = [
+    ["arithmetic", {
+      amount: 5,
+      beforeBalance: 100.01,
+      afterBalance: 106,
+      userBalance: 106,
+    }],
+    ["chain order", {
+      amount: 5,
+      beforeBalance: 999,
+      afterBalance: 1004,
+      userBalance: 1004,
+    }],
+    ["final balance", {
+      amount: 5,
+      beforeBalance: 100.01,
+      afterBalance: 105.01,
+      userBalance: 999,
+    }],
+  ];
+
+  for (const [label, values] of unrelatedMutations) {
+    const forged = structuredClone(reviewed);
+    forged.accountTransactions.push({
+      id: 99,
+      userId: CLIENT_USER_ID,
+      type: "ADMIN_CREDIT",
+      amount: values.amount,
+      beforeBalance: values.beforeBalance,
+      afterBalance: values.afterBalance,
+      reason: "无关伪造账变",
+      operator: "attacker",
+      referenceNo: "UNRELATED-FORGED-ENTRY",
+      createdAt: "2026-07-30T08:27:00Z",
+    });
+    getUserById(forged, CLIENT_USER_ID).balance = values.userBalance;
+
+    const forgedRestored = loadPersistedPrototype(
+      serializePrototype(forged, createTelegramClientState()),
+      fallbackBusiness,
+      fallbackClient,
+    );
+    assert.deepEqual(forgedRestored.business, fallbackBusiness, label);
+  }
 });
 
 test("malformed persisted state safely falls back to fresh data", () => {

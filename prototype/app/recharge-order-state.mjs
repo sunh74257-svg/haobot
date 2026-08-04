@@ -85,6 +85,7 @@ export function createRechargeOrder(state, userId, baseAmount, nowIso) {
     txHash: null,
     reviewReason: null,
     reviewKind: null,
+    previousStatus: null,
     createdAt: nowIso,
     expiresAt: new Date(
       Date.parse(nowIso) + next.rechargeSettings.expiryMinutes * 60_000,
@@ -117,12 +118,23 @@ function requireOrder(state, orderId) {
   return order;
 }
 
-function applyReview(order, reason, nowIso, reviewKind = null) {
+function applyReview(
+  order,
+  reason,
+  nowIso,
+  reviewKind,
+  previousStatus,
+) {
+  const wasReview = order.status === "REVIEW";
+  reviewKind ??= wasReview ? order.reviewKind ?? null : null;
+  previousStatus ??=
+    wasReview ? order.previousStatus ?? null : order.status;
   order.status = "REVIEW";
   order.reviewReason = reason;
   order.reviewKind = reviewKind;
+  order.previousStatus = previousStatus;
   order.reviewedAt = nowIso;
-  order.confirmedAt = null;
+  if (previousStatus !== "SUCCESS") order.confirmedAt = null;
   order.cancelledAt = null;
 }
 
@@ -183,6 +195,7 @@ export function detectRechargeOrder(
 export function confirmRechargeOrder(state, orderId, nowIso) {
   const next = structuredClone(state);
   const order = requireOrder(next, orderId);
+  const previousStatus = order.status;
   const wasSuccessful = order.status === "SUCCESS";
   if (!["DETECTED", "CONFIRMING", "SUCCESS"].includes(order.status)) {
     throw new Error("充值订单状态无效");
@@ -213,6 +226,7 @@ export function confirmRechargeOrder(state, orderId, nowIso) {
         error.message,
         nowIso,
         error.reviewKind ?? RECHARGE_EFFECTS_REVIEW_KIND,
+        previousStatus,
       );
       return next;
     }
