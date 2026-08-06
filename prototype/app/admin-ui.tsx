@@ -17,6 +17,8 @@ export function Pagination({
     <div className="pagination">
       <span>共 {total} 条</span>
       <button
+        type="button"
+        aria-label="上一页"
         disabled={safePage <= 1}
         onClick={() => onPageChange(safePage - 1)}
       >
@@ -24,7 +26,10 @@ export function Pagination({
       </button>
       {pages.map((item) => (
         <button
+          type="button"
           key={item}
+          aria-label={`第 ${item} 页`}
+          aria-current={item === safePage ? "page" : undefined}
           className={item === safePage ? "active" : ""}
           onClick={() => onPageChange(item)}
         >
@@ -32,6 +37,8 @@ export function Pagination({
         </button>
       ))}
       <button
+        type="button"
+        aria-label="下一页"
         disabled={safePage >= totalPages}
         onClick={() => onPageChange(safePage + 1)}
       >

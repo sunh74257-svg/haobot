@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useRef,
   useState,
   type Dispatch,
   type ReactNode,
@@ -159,6 +160,7 @@ export default function UserAdminPage({
   });
   const [adjustmentError, setAdjustmentError] = useState("");
   const [freezeUserId, setFreezeUserId] = useState<string | null>(null);
+  const notifiedMissingUserId = useRef<string | null>(null);
 
   const metrics = getUserCenterMetrics(state, nowIso);
   const filteredRows = getUserBalanceUsageRows(state, filters);
@@ -180,8 +182,12 @@ export default function UserAdminPage({
     : null;
 
   useEffect(() => {
-    if (!selectedUserId || selectedUser) return;
-    setSelectedUserId(null);
+    if (!selectedUserId || selectedUser) {
+      notifiedMissingUserId.current = null;
+      return;
+    }
+    if (notifiedMissingUserId.current === selectedUserId) return;
+    notifiedMissingUserId.current = selectedUserId;
     setToast("用户数据已不存在");
   }, [selectedUser, selectedUserId, setToast]);
 
@@ -377,10 +383,10 @@ export default function UserAdminPage({
               <tr>
                 <th>用户名</th>
                 <th>UID</th>
-                <th>当前余额</th>
-                <th>累计充值</th>
-                <th>累计消费</th>
-                <th>后台净调整</th>
+                <th className="fund-money-heading">当前余额</th>
+                <th className="fund-money-heading">累计充值</th>
+                <th className="fund-money-heading">累计消费</th>
+                <th className="fund-money-heading">后台净调整</th>
                 <th>资金状态</th>
                 <th>最近资金变动</th>
                 <th>账户状态</th>
@@ -400,26 +406,32 @@ export default function UserAdminPage({
                     </span>
                   </td>
                   <td className="user-id-cell">{user.userId}</td>
-                  <td className="money-cell">{money(user.currentBalance)}</td>
-                  <td>
+                  <td className="fund-money-cell">{money(user.currentBalance)}</td>
+                  <td className="fund-money-cell">
                     <button
                       className="link-button"
+                      type="button"
+                      aria-label={`查看 ${user.userId} 的累计充值资金明细`}
                       onClick={() => openFundDetail(user.userId, "RECHARGE")}
                     >
                       {money(user.cumulativeRecharge)}
                     </button>
                   </td>
-                  <td>
+                  <td className="fund-money-cell">
                     <button
                       className="link-button"
+                      type="button"
+                      aria-label={`查看 ${user.userId} 的累计消费资金明细`}
                       onClick={() => openFundDetail(user.userId, "CONSUMPTION")}
                     >
                       {money(user.cumulativeSpend)}
                     </button>
                   </td>
-                  <td>
+                  <td className="fund-money-cell">
                     <button
                       className="link-button"
+                      type="button"
+                      aria-label={`查看 ${user.userId} 的后台净调整资金明细`}
                       onClick={() => openFundDetail(user.userId, "ADMIN")}
                     >
                       {formatSignedMoney(user.adminNetAdjustment)}
@@ -431,7 +443,9 @@ export default function UserAdminPage({
                         user.isBalanced ? "fund-balanced" : "fund-unbalanced"
                       }`}
                     >
-                      <i />
+                      <span className="fund-status-icon" aria-hidden="true">
+                        {user.isBalanced ? "✓" : "!"}
+                      </span>
                       {user.isBalanced ? "账务平衡" : "账务异常"}
                     </span>
                   </td>
@@ -605,10 +619,15 @@ function UserDetailDrawer({
             余额 {money(detail.user.balance)}
           </span>
         </div>
-        <nav className="drawer-tabs user-drawer-tabs">
+        <nav
+          className="drawer-tabs user-drawer-tabs"
+          aria-label="用户详情页签"
+        >
           {detailTabs.map((item) => (
             <button
+              type="button"
               key={item.key}
+              aria-current={tab === item.key ? "page" : undefined}
               className={tab === item.key ? "active" : ""}
               onClick={() => onTab(item.key)}
             >

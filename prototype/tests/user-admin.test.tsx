@@ -206,6 +206,13 @@ test("user list exposes the exact balance-usage columns and opens metric presets
       renderer.root.findAllByType("th").map((header) => textContent(header)),
       expectedColumns,
     );
+    const row = findUserRow(renderer.root, fixture.userId);
+    assert.equal(row.findAllByProps({ className: "fund-money-cell" }).length, 4);
+    const metricButton = row.findAllByType("button").find(
+      (button) => button.props["aria-label"] ===
+        `查看 ${fixture.userId} 的${column}资金明细`,
+    );
+    assert.ok(metricButton, `${column} must have a contextual accessible name`);
     await clickRowValue(renderer.root, fixture.userId, column);
     assert.match(textContent(renderer.root), /资金明细/);
     assert.equal(
@@ -216,6 +223,34 @@ test("user list exposes the exact balance-usage columns and opens metric presets
   }
 });
 
+test("user rows render distinct visible reconciliation symbols with status text", async () => {
+  const state = createPrototypeState();
+  const balancedUser = state.users.find((user) => user.status === "ACTIVE");
+  assert.ok(balancedUser);
+  const unbalancedUser = state.users.find(
+    (user) => user.userId !== balancedUser.userId,
+  );
+  assert.ok(unbalancedUser);
+  unbalancedUser.balance += 1;
+  const renderer = await renderUserAdmin(state);
+
+  const balancedStatus = findUserRow(renderer.root, balancedUser.userId)
+    .findByProps({ className: "account-state-chip fund-balanced" });
+  assert.match(textContent(balancedStatus), /✓账务平衡/);
+  assert.equal(
+    balancedStatus.findByProps({ className: "fund-status-icon" }).props["aria-hidden"],
+    "true",
+  );
+
+  const unbalancedStatus = findUserRow(renderer.root, unbalancedUser.userId)
+    .findByProps({ className: "account-state-chip fund-unbalanced" });
+  assert.match(textContent(unbalancedStatus), /!账务异常/);
+  assert.equal(
+    unbalancedStatus.findByProps({ className: "fund-status-icon" }).props["aria-hidden"],
+    "true",
+  );
+});
+
 test("user detail uses exactly four tabs and keeps the selected user context", async () => {
   const renderer = await renderUserAdmin(createPrototypeState());
   await clickFirstUserDetail(renderer.root);
@@ -223,13 +258,26 @@ test("user detail uses exactly four tabs and keeps the selected user context", a
     .findAllByType("p")[0];
   const selectedUserText = textContent(selectedUserId);
   const drawerTabs = renderer.root.findByProps({ className: "drawer-tabs user-drawer-tabs" });
+  assert.equal(drawerTabs.props["aria-label"], "用户详情页签");
   assert.deepEqual(
     drawerTabs.findAllByType("button").map((button) => textContent(button)),
     ["账户总览", "资金明细", "租赁记录", "资产历史"],
   );
+  assert.equal(
+    drawerTabs.findAllByType("button").find(
+      (button) => button.props["aria-current"] === "page",
+    ) && "账户总览",
+    "账户总览",
+  );
   for (const tab of ["资金明细", "租赁记录", "资产历史", "账户总览"]) {
     await act(async () => findButtonByText(renderer.root, tab).props.onClick());
     assert.match(textContent(renderer.root), new RegExp(selectedUserText));
+    assert.equal(
+      textContent(drawerTabs.findAllByType("button").find(
+        (button) => button.props["aria-current"] === "page",
+      )!),
+      tab,
+    );
   }
   assert.doesNotMatch(textContent(renderer.root), /充值记录账变记录/);
 });

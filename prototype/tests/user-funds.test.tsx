@@ -4,7 +4,10 @@ import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 
 import { createPrototypeState } from "../app/prototype-state.mjs";
-import { chargeUserBalance } from "../app/user-account-state.mjs";
+import {
+  chargeUserBalance,
+  rechargeUserBalance,
+} from "../app/user-account-state.mjs";
 import {
   UserBalanceSummary,
   UserFundLedger,
@@ -114,6 +117,58 @@ async function renderLedger(
     );
   });
   return renderer;
+}
+
+function BalanceUsageRefreshHarness({
+  initialState,
+  userId,
+}: {
+  initialState: BusinessState;
+  userId: string;
+}) {
+  const [state, setState] = React.useState(initialState);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setState((current) => rechargeUserBalance(
+          current,
+          userId,
+          {
+            amount: 100,
+            method: "MOCK",
+            nowIso: "2026-08-03T08:00:00Z",
+          },
+        ) as BusinessState)}
+      >
+        测试充值
+      </button>
+      <button
+        type="button"
+        onClick={() => setState((current) => chargeUserBalance(
+          current,
+          userId,
+          {
+            amount: 25,
+            referenceNo: "GYRENT-SUMMARY-REFRESH",
+            usageCategory: "NUMBER_RENTAL",
+            referenceType: "RENTAL_ORDER",
+            nowIso: "2026-08-03T09:00:00Z",
+          },
+        ) as BusinessState)}
+      >
+        测试余额支付
+      </button>
+      <UserBalanceSummary state={state} userId={userId} />
+      <UserFundLedger
+        state={state}
+        userId={userId}
+        initialPreset="ALL"
+        onOpenRechargeOrder={() => {}}
+        onOpenRental={() => {}}
+      />
+    </>
+  );
 }
 
 function createStateWithRechargeAndRentalFundRows() {
@@ -228,6 +283,12 @@ test("fund summary renders six values and an explicit reconciliation result", as
     assert.match(rendered, new RegExp(label));
   }
   assert.equal(renderer.root.findAllByProps({ className: "fund-summary-card" }).length, 6);
+  const status = renderer.root.findByProps({
+    className: "fund-balance-status balanced",
+  });
+  const icon = status.findByProps({ className: "fund-balance-status-icon" });
+  assert.equal(textContent(icon), "✓");
+  assert.equal(icon.props["aria-hidden"], "true");
 });
 
 test("fund summary exposes an imbalance and its exact difference", async () => {
@@ -244,6 +305,50 @@ test("fund summary exposes an imbalance and its exact difference", async () => {
 
   assert.match(textContent(renderer.root), /账务异常/);
   assert.match(textContent(renderer.root), /差额 1\.00 U/);
+  const status = renderer.root.findByProps({
+    className: "fund-balance-status unbalanced",
+  });
+  const icon = status.findByProps({ className: "fund-balance-status-icon" });
+  assert.equal(textContent(icon), "!");
+  assert.equal(icon.props["aria-hidden"], "true");
+});
+
+test("recharge and rental payment refresh the same rendered summary and ledger", async () => {
+  const state = createPrototypeState();
+  const transactions = fundTransactions(state);
+  const user = state.users.find((candidate) =>
+    candidate.status === "ACTIVE" &&
+    !transactions.some((row) => row.userId === candidate.userId)
+  );
+  assert.ok(user);
+  user.balance = 0;
+
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <BalanceUsageRefreshHarness initialState={state} userId={user.userId} />,
+    );
+  });
+
+  const overview = () => textContent(
+    renderer.root.findByProps({ "aria-label": "用户资金概览" }),
+  );
+  assert.match(overview(), /当前余额0\.00 U/);
+  assert.match(overview(), /累计充值0\.00 U/);
+  assert.match(overview(), /累计消费0\.00 U/);
+
+  await clickButton(renderer.root, "测试充值");
+  assert.match(overview(), /当前余额100\.00 U/);
+  assert.match(overview(), /累计充值100\.00 U/);
+  assert.match(textContent(renderer.root), /模拟充值/);
+
+  await clickButton(renderer.root, "测试余额支付");
+  assert.match(overview(), /当前余额75\.00 U/);
+  assert.match(overview(), /累计充值100\.00 U/);
+  assert.match(overview(), /累计消费25\.00 U/);
+  assert.match(overview(), /账务平衡/);
+  assert.match(textContent(renderer.root), /GYRENT-SUMMARY-REFRESH/);
+  assert.match(textContent(renderer.root), /-25\.00 U/);
 });
 
 test("fund ledger combines filters and opens an existing recharge business", async () => {
@@ -358,6 +463,18 @@ test("fund ledger paginates locally at 10 or 20 rows", async () => {
   assert.match(textContent(renderer.root), /共 25 条/);
   assert.match(textContent(renderer.root), /分页-25/);
   assert.doesNotMatch(textContent(renderer.root), /分页-01/);
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "上一页" }).props.disabled,
+    true,
+  );
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "下一页" }).props.disabled,
+    false,
+  );
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "第 1 页" }).props["aria-current"],
+    "page",
+  );
 
   await changeSelect(renderer.root, "每页条数", "20");
   assert.equal(ledgerRows(renderer.root).length, 20);
@@ -367,6 +484,18 @@ test("fund ledger paginates locally at 10 or 20 rows", async () => {
   assert.equal(ledgerRows(renderer.root).length, 5);
   assert.match(textContent(renderer.root), /分页-01/);
   assert.doesNotMatch(textContent(renderer.root), /分页-25/);
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "上一页" }).props.disabled,
+    false,
+  );
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "下一页" }).props.disabled,
+    true,
+  );
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "第 2 页" }).props["aria-current"],
+    "page",
+  );
 });
 
 test("fund ledger distinguishes no history from a filtered empty result", async () => {
@@ -390,15 +519,35 @@ test("fund ledger distinguishes no history from a filtered empty result", async 
 
 test("fund ledger renders income and expense directions with signed amounts", async () => {
   const fixture = createStateWithRechargeAndRentalFundRows();
+  fundTransactions(fixture.state).push({
+    id: 30_000,
+    userId: fixture.userId,
+    type: "BALANCE_PAYMENT",
+    usageCategory: "OTHER_CONSUMPTION",
+    referenceType: null,
+    amount: 0,
+    beforeBalance: 0,
+    afterBalance: 0,
+    reason: "中性账变",
+    operator: "测试操作人",
+    referenceNo: null,
+    createdAt: "2026-08-02T09:00:00Z",
+  });
   const renderer = await renderLedger(fixture.state, fixture.userId);
 
   assert.match(textContent(renderer.root.findByType("thead")), /收支方向/);
   const rechargeRow = findLedgerRow(renderer.root, fixture.rechargeNo);
   assert.match(textContent(rechargeRow), /收入/);
   assert.match(textContent(rechargeRow), /\+\d+\.\d{2} U/);
+  assert.ok(rechargeRow.findByProps({ className: "ledger-amount credit" }));
   const rentalRow = findLedgerRow(renderer.root, fixture.rentalOrderNo);
   assert.match(textContent(rentalRow), /支出/);
   assert.match(textContent(rentalRow), /-65\.00 U/);
+  assert.ok(rentalRow.findByProps({ className: "ledger-amount debit" }));
+  const neutralRow = findLedgerRow(renderer.root, "中性账变");
+  assert.match(textContent(neutralRow), /不变/);
+  assert.match(textContent(neutralRow), /\+0\.00 U/);
+  assert.ok(neutralRow.findByProps({ className: "ledger-amount neutral" }));
 });
 
 test("fund ledger opens exact rental references and disables missing references", async () => {
@@ -428,10 +577,27 @@ test("fund ledger opens exact rental references and disables missing references"
     (button) => textContent(button) === "查看关联业务",
   );
   assert.ok(rentalButton);
+  assert.equal(
+    rentalButton.props["aria-label"],
+    `查看关联业务：${fixture.rentalOrderNo}`,
+  );
+  assert.equal(
+    rentalRow.findByProps({ className: "fund-reference-number" }).props.title,
+    fixture.rentalOrderNo,
+  );
   await act(async () => rentalButton.props.onClick());
   assert.deepEqual(opened, [fixture.rentalOrderNo]);
 
   const missingRow = findLedgerRow(renderer.root, missingReference);
   assert.match(textContent(missingRow), /关联业务已失效/);
+  const missingReferenceNumber = missingRow.findByProps({
+    className: "fund-reference-number",
+  });
+  assert.equal(textContent(missingReferenceNumber), missingReference);
+  assert.equal(missingReferenceNumber.props.title, missingReference);
+  assert.equal(
+    textContent(missingRow.findByProps({ className: "fund-reference-missing" })),
+    "关联业务已失效",
+  );
   assert.equal(missingRow.findAllByType("button").length, 0);
 });

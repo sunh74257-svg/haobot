@@ -116,7 +116,12 @@ export function UserBalanceSummary({
         className={`fund-balance-status ${summary.isBalanced ? "balanced" : "unbalanced"}`}
         role="status"
       >
-        <strong>{summary.isBalanced ? "账务平衡" : "账务异常"}</strong>
+        <span className="fund-balance-status-leading">
+          <span className="fund-balance-status-icon" aria-hidden="true">
+            {summary.isBalanced ? "✓" : "!"}
+          </span>
+          <strong>{summary.isBalanced ? "账务平衡" : "账务异常"}</strong>
+        </span>
         {!summary.isBalanced && (
           <span>差额 {formatMoney(summary.difference)}</span>
         )}
@@ -362,6 +367,7 @@ function FundLedgerTable({
                       <button
                         className="fund-reference-button"
                         type="button"
+                        aria-label={`查看关联业务：${row.referenceNo}`}
                         onClick={() => onOpenRechargeOrder(row.referenceNo!)}
                       >
                         查看关联业务
@@ -373,15 +379,21 @@ function FundLedgerTable({
                       <button
                         className="fund-reference-button"
                         type="button"
+                        aria-label={`查看关联业务：${row.referenceNo}`}
                         onClick={() => onOpenRental(row.referenceNo!)}
                       >
                         查看关联业务
                       </button>
                     )}
                   {row.referenceNo && !row.referenceExists && (
-                    <span className="fund-reference-missing" title={row.referenceNo}>
-                      {row.referenceNo} · 关联业务已失效
-                    </span>
+                    <>
+                      <span className="fund-reference-number" title={row.referenceNo}>
+                        {row.referenceNo}
+                      </span>
+                      <span className="fund-reference-missing">
+                        关联业务已失效
+                      </span>
+                    </>
                   )}
                   {!row.referenceNo && <span>—</span>}
                 </div>
