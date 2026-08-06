@@ -11,11 +11,18 @@ import {
   chargeUserBalance,
   RECHARGE_EFFECTS_REVIEW_KIND,
 } from "./user-account-state.mjs";
+import {
+  FUND_CATEGORIES,
+  REFERENCE_TYPES,
+} from "./user-balance-usage.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
-export const TELEGRAM_STATE_VERSION = 4;
-const PREVIOUS_TELEGRAM_STATE_VERSION = 3;
+export const TELEGRAM_STATE_VERSION = 5;
+const VERSION_THREE = 3;
+const VERSION_FOUR = 4;
 const DEFAULT_REQUIRED_CONFIRMATIONS = 12;
+const FUND_CATEGORY_VALUES = new Set(Object.values(FUND_CATEGORIES));
+const REFERENCE_TYPE_VALUES = new Set(Object.values(REFERENCE_TYPES));
 
 export function createTelegramClientState() {
   return {
@@ -87,7 +94,9 @@ function roundMoney(value) {
 }
 
 function hasCentPrecision(value) {
-  return isFiniteNumber(value) && roundMoney(value) === value;
+  if (!isFiniteNumber(value)) return false;
+  const cents = Math.round(value * 100);
+  return Number.isSafeInteger(cents) && cents / 100 === value;
 }
 
 function normalizeTxHash(value) {
@@ -172,16 +181,24 @@ function isRentalRow(row) {
     );
 }
 
-function isUserRow(row) {
+function isUserRowWithBalance(row, isValidBalance) {
   return isRecord(row) &&
     isNonEmptyString(row.userId) &&
     isNonEmptyString(row.userName) &&
-    isFiniteNumber(row.balance) &&
+    isValidBalance(row.balance) &&
     row.balance >= 0 &&
     ["ACTIVE", "FROZEN"].includes(row.status) &&
     isTimestamp(row.registeredAt) &&
     isTimestamp(row.lastActiveAt) &&
     (row.statusUpdatedAt === undefined || isTimestamp(row.statusUpdatedAt));
+}
+
+function isVersionFourUserRow(row) {
+  return isUserRowWithBalance(row, isFiniteNumber);
+}
+
+function isUserRow(row) {
+  return isUserRowWithBalance(row, hasCentPrecision);
 }
 
 function isRechargeRow(row) {
@@ -207,18 +224,30 @@ function isRechargeRow(row) {
     );
 }
 
-function isTransactionRow(row) {
+function isTransactionRowWithMoney(row, isValidMoney) {
   return isRecord(row) &&
     isId(row.id) &&
     isNonEmptyString(row.userId) &&
     isNonEmptyString(row.type) &&
-    isFiniteNumber(row.amount) &&
-    isFiniteNumber(row.beforeBalance) &&
+    isValidMoney(row.amount) &&
+    isValidMoney(row.beforeBalance) &&
     row.beforeBalance >= 0 &&
-    isFiniteNumber(row.afterBalance) &&
+    isValidMoney(row.afterBalance) &&
     row.afterBalance >= 0 &&
     isNonEmptyString(row.reason) &&
     isTimestamp(row.createdAt);
+}
+
+function isVersionFourTransactionRow(row) {
+  return isTransactionRowWithMoney(row, isFiniteNumber) &&
+    !("usageCategory" in row) &&
+    !("referenceType" in row);
+}
+
+function isTransactionRow(row) {
+  return isTransactionRowWithMoney(row, hasCentPrecision) &&
+    FUND_CATEGORY_VALUES.has(row.usageCategory) &&
+    REFERENCE_TYPE_VALUES.has(row.referenceType);
 }
 
 function isAssetPurchaseRow(row) {
@@ -651,14 +680,20 @@ function hasConsistentAccountBalances(business) {
   return true;
 }
 
-function isValidBusinessState(business) {
+function isValidBusinessStateWithRows(
+  business,
+  userValidator,
+  transactionValidator,
+) {
   if (!isRecord(business) || !isTimestamp(business.now)) return false;
   if (!everyRow(business.numbers, isNumberRow)) return false;
   if (!everyRow(business.packages, isPackageRow)) return false;
   if (!everyRow(business.rentals, isRentalRow)) return false;
-  if (!everyRow(business.users, isUserRow)) return false;
+  if (!everyRow(business.users, userValidator)) return false;
   if (!everyRow(business.rechargeRecords, isRechargeRow)) return false;
-  if (!everyRow(business.accountTransactions, isTransactionRow)) return false;
+  if (!everyRow(business.accountTransactions, transactionValidator)) {
+    return false;
+  }
   if (!everyRow(business.assetPurchaseRecords, isAssetPurchaseRow)) return false;
   if (!isRechargeSettings(business.rechargeSettings)) return false;
   if (!everyRow(business.rechargeOrders, isRechargeOrderRow)) return false;
@@ -675,6 +710,22 @@ function isValidBusinessState(business) {
     ...business.assetPurchaseRecords,
     ...business.rechargeOrders,
   ].every((row) => userIds.has(row.userId));
+}
+
+function isValidVersionFourBusinessState(business) {
+  return isValidBusinessStateWithRows(
+    business,
+    isVersionFourUserRow,
+    isVersionFourTransactionRow,
+  );
+}
+
+function isValidBusinessState(business) {
+  return isValidBusinessStateWithRows(
+    business,
+    isUserRow,
+    isTransactionRow,
+  );
 }
 
 function isValidClientState(client, business) {
@@ -701,12 +752,12 @@ function isValidClientState(client, business) {
     Array.isArray(client.usageRecords);
 }
 
-function migrateVersionThree(parsed) {
+function migrateVersionThreeToFour(parsed) {
   const business = parsed?.business;
   const settings = business?.rechargeSettings;
   if (
     !isRecord(parsed) ||
-    parsed.version !== PREVIOUS_TELEGRAM_STATE_VERSION ||
+    parsed.version !== VERSION_THREE ||
     !isRecord(business) ||
     !isRecord(settings) ||
     settings.network !== "TRC20" ||
@@ -727,7 +778,7 @@ function migrateVersionThree(parsed) {
   }
 
   const migrated = structuredClone(parsed);
-  migrated.version = TELEGRAM_STATE_VERSION;
+  migrated.version = VERSION_FOUR;
   migrated.business.rechargeSettings = {
     ...migrated.business.rechargeSettings,
     network: "USDT-TRC20",
@@ -772,6 +823,78 @@ function migrateVersionThree(parsed) {
   return migrated;
 }
 
+function classifyVersionFourTransaction(transaction, business) {
+  if (transaction.type === "RECHARGE") {
+    return {
+      usageCategory: FUND_CATEGORIES.RECHARGE,
+      referenceType: REFERENCE_TYPES.RECHARGE_ORDER,
+    };
+  }
+  if (transaction.type === "ADMIN_CREDIT") {
+    return {
+      usageCategory: FUND_CATEGORIES.ADMIN_CREDIT,
+      referenceType: REFERENCE_TYPES.ADMIN_OPERATION,
+    };
+  }
+  if (transaction.type === "ADMIN_DEBIT") {
+    return {
+      usageCategory: FUND_CATEGORIES.ADMIN_DEBIT,
+      referenceType: REFERENCE_TYPES.ADMIN_OPERATION,
+    };
+  }
+  if (transaction.type !== "BALANCE_PAYMENT") {
+    throw new Error("unknown version 4 transaction type");
+  }
+
+  const matchingRentals = business.rentals.filter(
+    (rental) =>
+      rental.orderNo === transaction.referenceNo &&
+      rental.userId === transaction.userId,
+  );
+  if (matchingRentals.length !== 1) {
+    return {
+      usageCategory: FUND_CATEGORIES.OTHER_CONSUMPTION,
+      referenceType: REFERENCE_TYPES.NONE,
+    };
+  }
+  const [rental] = matchingRentals;
+  const usageCategory = rental.orderKind === "RENEWAL"
+    ? FUND_CATEGORIES.RENTAL_RENEWAL
+    : rental.orderKind === "UPGRADE"
+      ? FUND_CATEGORIES.PACKAGE_UPGRADE
+      : FUND_CATEGORIES.NUMBER_RENTAL;
+  return {
+    usageCategory,
+    referenceType: REFERENCE_TYPES.RENTAL_ORDER,
+  };
+}
+
+function migrateVersionFourToFive(parsed) {
+  if (
+    !isRecord(parsed) ||
+    parsed.version !== VERSION_FOUR ||
+    !isValidVersionFourBusinessState(parsed.business) ||
+    !isValidClientState(parsed.client, parsed.business)
+  ) {
+    throw new Error("invalid version 4 state");
+  }
+
+  const migrated = structuredClone(parsed);
+  migrated.business.accountTransactions =
+    migrated.business.accountTransactions.map((transaction) => ({
+      ...transaction,
+      ...classifyVersionFourTransaction(transaction, migrated.business),
+    }));
+  migrated.version = TELEGRAM_STATE_VERSION;
+  if (
+    !isValidBusinessState(migrated.business) ||
+    !isValidClientState(migrated.client, migrated.business)
+  ) {
+    throw new Error("invalid migrated version 5 state");
+  }
+  return migrated;
+}
+
 export function loadPersistedPrototype(
   storageValue,
   fallbackBusinessState,
@@ -779,9 +902,13 @@ export function loadPersistedPrototype(
 ) {
   try {
     const stored = JSON.parse(storageValue ?? "");
-    const parsed = stored.version === PREVIOUS_TELEGRAM_STATE_VERSION
-      ? migrateVersionThree(stored)
-      : stored;
+    let parsed = stored;
+    if (parsed.version === VERSION_THREE) {
+      parsed = migrateVersionThreeToFour(parsed);
+    }
+    if (parsed.version === VERSION_FOUR) {
+      parsed = migrateVersionFourToFive(parsed);
+    }
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||
       !isValidBusinessState(parsed.business) ||

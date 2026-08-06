@@ -8,9 +8,12 @@ import {
   detectRechargeOrder,
 } from "../app/recharge-order-state.mjs";
 import {
+  adjustUserBalance,
   CLIENT_USER_ID,
+  chargeUserBalance,
   getUserById,
   rechargeUserBalance,
+  setUserFrozen,
 } from "../app/user-account-state.mjs";
 import {
   applyClientCoupon,
@@ -53,6 +56,10 @@ function createActualBaseVersionThreePayload() {
     delete order.requiredConfirmations;
     delete order.confirmations;
   }
+  payload.business.accountTransactions =
+    payload.business.accountTransactions.map(
+      ({ usageCategory, referenceType, ...row }) => row,
+    );
   return payload;
 }
 
@@ -73,7 +80,7 @@ function assertVersionThreeMutationRejected(mutate, label) {
   assert.deepEqual(restored.client, fallbackClient, label);
 }
 
-test("migrates an actual base-version v3 payload to v4 without losing state", () => {
+test("migrates an actual base-version v3 payload to v5 without losing state", () => {
   const payload = createActualBaseVersionThreePayload();
   payload.business.rechargeSettings.receivingAddress = "TLegacySharedAddress";
   payload.business.rechargeSettings.minBaseAmount = 20;
@@ -97,14 +104,26 @@ test("migrates an actual base-version v3 payload to v4 without losing state", ()
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 4);
+  assert.equal(TELEGRAM_STATE_VERSION, 5);
   assert.deepEqual({
     users: restored.business.users,
     rentals: restored.business.rentals,
     rechargeRecords: restored.business.rechargeRecords,
-    accountTransactions: restored.business.accountTransactions,
+    accountTransactions: restored.business.accountTransactions.map(
+      ({ usageCategory, referenceType, ...row }) => row,
+    ),
     assetPurchaseRecords: restored.business.assetPurchaseRecords,
   }, legacyCollections);
+  assert.deepEqual(
+    restored.business.accountTransactions.map((row) => ({
+      usageCategory: row.usageCategory,
+      referenceType: row.referenceType,
+    })),
+    [{
+      usageCategory: "RECHARGE",
+      referenceType: "RECHARGE_ORDER",
+    }],
+  );
   assert.deepEqual(restored.client, legacyClient);
   assert.deepEqual(restored.business.rechargeSettings, {
     network: "USDT-TRC20",
@@ -160,6 +179,396 @@ test("rejects malformed base-version v3 payloads instead of blessing them during
 
   assert.deepEqual(restored.business, fallbackBusiness);
   assert.deepEqual(restored.client, fallbackClient);
+});
+
+test("migrates v4 fund rows to v5 without changing money or references", () => {
+  let business = createPrototypeState();
+  const fundedUser = business.users.find((user) => user.userName === "vast_0427");
+  assert.ok(fundedUser);
+  const rental = business.rentals.find((row) => row.userId === fundedUser.userId);
+  assert.ok(rental);
+  business = adjustUserBalance(business, fundedUser.userId, {
+    direction: "CREDIT",
+    amount: "10.00",
+    reason: "迁移哨兵加款",
+    operator: "vast",
+    nowIso: "2026-08-01T10:00:00Z",
+  });
+  business = chargeUserBalance(business, fundedUser.userId, {
+    amount: 65,
+    referenceNo: rental.orderNo,
+    usageCategory: "NUMBER_RENTAL",
+    referenceType: "RENTAL_ORDER",
+    nowIso: "2026-08-01T11:00:00Z",
+  });
+  business = setUserFrozen(
+    business,
+    fundedUser.userId,
+    true,
+    "2026-08-01T12:00:00Z",
+  );
+  business.now = "2026-08-01T12:00:00Z";
+  const client = createTelegramClientState();
+  client.activeOrderId = rental.id;
+  client.activeRentalId = rental.id;
+  client.activeRechargeOrderId = business.rechargeOrders[0].id;
+  const v4Transactions = business.accountTransactions.map(
+    ({ usageCategory, referenceType, ...row }) => row,
+  );
+  const payload = JSON.stringify({
+    version: 4,
+    business: { ...business, accountTransactions: v4Transactions },
+    client,
+  });
+  const fallback = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  assert.notDeepEqual(client, fallbackClient);
+  const restored = loadPersistedPrototype(payload, fallback, fallbackClient);
+  assert.equal(TELEGRAM_STATE_VERSION, 5);
+  assert.notDeepEqual(restored.business, fallback);
+  assert.equal(restored.business.now, "2026-08-01T12:00:00Z");
+  assert.equal(
+    restored.business.users.find((user) => user.userId === fundedUser.userId)
+      .status,
+    "FROZEN",
+  );
+  assert.deepEqual(
+    {
+      ...restored.business,
+      accountTransactions: restored.business.accountTransactions.map(
+        ({ usageCategory, referenceType, ...row }) => row,
+      ),
+    },
+    { ...business, accountTransactions: v4Transactions },
+  );
+  assert.deepEqual(restored.client, client);
+  assert.notDeepEqual(restored.client, fallbackClient);
+  assert.deepEqual(
+    restored.business.accountTransactions.map((row) => ({
+      id: row.id,
+      amount: row.amount,
+      beforeBalance: row.beforeBalance,
+      afterBalance: row.afterBalance,
+      referenceNo: row.referenceNo,
+      createdAt: row.createdAt,
+    })),
+    v4Transactions.map((row) => ({
+      id: row.id,
+      amount: row.amount,
+      beforeBalance: row.beforeBalance,
+      afterBalance: row.afterBalance,
+      referenceNo: row.referenceNo,
+      createdAt: row.createdAt,
+    })),
+  );
+  assert.ok(
+    restored.business.accountTransactions.every(
+      (row) => "usageCategory" in row && "referenceType" in row,
+    ),
+  );
+  assert.equal(
+    restored.business.users.find((user) => user.userId === fundedUser.userId)
+      .balance,
+    145.01,
+  );
+  assert.equal(
+    restored.business.accountTransactions.find(
+      (row) => row.type === "ADMIN_CREDIT",
+    ).usageCategory,
+    "ADMIN_CREDIT",
+  );
+  assert.equal(
+    restored.business.accountTransactions.find(
+      (row) => row.type === "ADMIN_CREDIT",
+    ).referenceType,
+    "ADMIN_OPERATION",
+  );
+  assert.equal(
+    restored.business.accountTransactions.find(
+      (row) => row.referenceNo === rental.orderNo,
+    ).usageCategory,
+    "NUMBER_RENTAL",
+  );
+  assert.equal(
+    restored.business.accountTransactions.find(
+      (row) => row.referenceNo === rental.orderNo,
+    ).referenceType,
+    "RENTAL_ORDER",
+  );
+});
+
+test("classifies v4 renewal and upgrade balance payments from rental order kinds", () => {
+  let business = createPrototypeState();
+  const user = business.users.find((row) => row.userName === "vast_0427");
+  assert.ok(user);
+  const initialRental = business.rentals.find(
+    (row) => row.userId === user.userId,
+  );
+  assert.ok(initialRental);
+  const renewalOrder = {
+    ...structuredClone(initialRental),
+    id: 98,
+    orderNo: "GYRENT-V4-RENEWAL",
+    orderKind: "RENEWAL",
+  };
+  const upgradeOrder = {
+    ...structuredClone(initialRental),
+    id: 99,
+    orderNo: "GYRENT-V4-UPGRADE",
+    orderKind: "UPGRADE",
+  };
+  business.rentals.push(renewalOrder, upgradeOrder);
+  business = chargeUserBalance(business, user.userId, {
+    amount: 0,
+    referenceNo: renewalOrder.orderNo,
+    usageCategory: "RENTAL_RENEWAL",
+    referenceType: "RENTAL_ORDER",
+    nowIso: "2026-08-01T10:00:00Z",
+  });
+  business = chargeUserBalance(business, user.userId, {
+    amount: 0,
+    referenceNo: upgradeOrder.orderNo,
+    usageCategory: "PACKAGE_UPGRADE",
+    referenceType: "RENTAL_ORDER",
+    nowIso: "2026-08-01T11:00:00Z",
+  });
+  const v4Transactions = business.accountTransactions.map(
+    ({ usageCategory, referenceType, ...row }) => row,
+  );
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify({
+      version: 4,
+      business: { ...business, accountTransactions: v4Transactions },
+      client: createTelegramClientState(),
+    }),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+
+  assert.deepEqual(
+    restored.business.accountTransactions
+      .filter((row) => [renewalOrder.orderNo, upgradeOrder.orderNo].includes(
+        row.referenceNo,
+      ))
+      .map((row) => [row.usageCategory, row.referenceType]),
+    [
+      ["RENTAL_RENEWAL", "RENTAL_ORDER"],
+      ["PACKAGE_UPGRADE", "RENTAL_ORDER"],
+    ],
+  );
+});
+
+test("classifies v4 admin debits as admin operations", () => {
+  let business = createPrototypeState();
+  const user = business.users.find((row) => row.userName === "vast_0427");
+  assert.ok(user);
+  business = adjustUserBalance(business, user.userId, {
+    direction: "DEBIT",
+    amount: "1.00",
+    reason: "迁移哨兵扣款",
+    operator: "vast",
+    nowIso: "2026-08-01T10:00:00Z",
+  });
+  const v4Transactions = business.accountTransactions.map(
+    ({ usageCategory, referenceType, ...row }) => row,
+  );
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify({
+      version: 4,
+      business: { ...business, accountTransactions: v4Transactions },
+      client: createTelegramClientState(),
+    }),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+  const transaction = restored.business.accountTransactions.find(
+    (row) => row.type === "ADMIN_DEBIT",
+  );
+
+  assert.ok(transaction);
+  assert.equal(transaction.usageCategory, "ADMIN_DEBIT");
+  assert.equal(transaction.referenceType, "ADMIN_OPERATION");
+});
+
+test("rejects v4 rows that already contain v5 classification fields", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const invalidClassifications = [
+    ["usage category", { usageCategory: "RECHARGE" }],
+    ["reference type", { referenceType: "RECHARGE_ORDER" }],
+    ["both classification fields", {
+      usageCategory: "RECHARGE",
+      referenceType: "RECHARGE_ORDER",
+    }],
+  ];
+
+  for (const [label, classification] of invalidClassifications) {
+    const business = createPrototypeState();
+    business.now = "2026-08-02T00:00:00Z";
+    const v4Transactions = business.accountTransactions.map(
+      ({ usageCategory, referenceType, ...row }) => row,
+    );
+    Object.assign(v4Transactions[0], classification);
+    const client = {
+      ...createTelegramClientState(),
+      scene: "ACCOUNT_TRANSACTIONS",
+      recordPage: 2,
+    };
+
+    const restored = loadPersistedPrototype(
+      JSON.stringify({
+        version: 4,
+        business: { ...business, accountTransactions: v4Transactions },
+        client,
+      }),
+      fallbackBusiness,
+      fallbackClient,
+    );
+
+    assert.deepEqual(restored.business, fallbackBusiness, label);
+    assert.deepEqual(restored.client, fallbackClient, label);
+  }
+});
+
+test("classifies unmatched v4 balance payments as other consumption", () => {
+  let business = createPrototypeState();
+  const user = business.users.find((row) => row.userName === "vast_0427");
+  assert.ok(user);
+  business = chargeUserBalance(business, user.userId, {
+    amount: 1,
+    referenceNo: "LEGACY-MISSING-ORDER",
+    usageCategory: "OTHER_CONSUMPTION",
+    referenceType: null,
+    nowIso: "2026-08-01T10:00:00Z",
+  });
+  const v4Transactions = business.accountTransactions.map(
+    ({ usageCategory, referenceType, ...row }) => row,
+  );
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify({
+      version: 4,
+      business: { ...business, accountTransactions: v4Transactions },
+      client: createTelegramClientState(),
+    }),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+  const transaction = restored.business.accountTransactions.find(
+    (row) => row.referenceNo === "LEGACY-MISSING-ORDER",
+  );
+
+  assert.ok(transaction);
+  assert.equal(transaction.usageCategory, "OTHER_CONSUMPTION");
+  assert.equal(transaction.referenceType, null);
+});
+
+test("falls back the whole payload for unknown historical v4 transaction types", () => {
+  const business = createPrototypeState();
+  business.now = "2026-08-02T00:00:00Z";
+  const v4Transactions = business.accountTransactions.map(
+    ({ usageCategory, referenceType, ...row }) => row,
+  );
+  v4Transactions.push({
+    id: 99,
+    userId: CLIENT_USER_ID,
+    type: "UNKNOWN",
+    amount: 0,
+    beforeBalance: 0,
+    afterBalance: 0,
+    reason: "未知历史交易",
+    operator: "legacy",
+    referenceNo: null,
+    createdAt: "2026-08-01T10:00:00Z",
+  });
+  const fallback = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const client = {
+    ...createTelegramClientState(),
+    scene: "ACCOUNT_TRANSACTIONS",
+    recordPage: 2,
+  };
+  assert.notDeepEqual(business, fallback);
+  assert.notDeepEqual(client, fallbackClient);
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify({
+      version: 4,
+      business: { ...business, accountTransactions: v4Transactions },
+      client,
+    }),
+    fallback,
+    fallbackClient,
+  );
+
+  assert.deepEqual(restored.business, fallback);
+  assert.deepEqual(restored.client, fallbackClient);
+});
+
+test("rejects unknown fund categories in v5", () => {
+  const business = createPrototypeState();
+  business.accountTransactions[0].usageCategory = "UNKNOWN";
+  const fallback = createPrototypeState();
+  const restored = loadPersistedPrototype(
+    JSON.stringify({
+      version: 5,
+      business,
+      client: createTelegramClientState(),
+    }),
+    fallback,
+    createTelegramClientState(),
+  );
+  assert.deepEqual(restored.business, fallback);
+});
+
+test("rejects unknown reference types in v5", () => {
+  const business = createPrototypeState();
+  business.accountTransactions[0].referenceType = "UNKNOWN";
+  const fallback = createPrototypeState();
+  const restored = loadPersistedPrototype(
+    JSON.stringify({
+      version: 5,
+      business,
+      client: createTelegramClientState(),
+    }),
+    fallback,
+    createTelegramClientState(),
+  );
+  assert.deepEqual(restored.business, fallback);
+});
+
+test("rejects sub-cent balances and transaction money in v5", () => {
+  const business = createPrototypeState();
+  const user = business.users.find((row) => row.userId === CLIENT_USER_ID);
+  assert.ok(user);
+  user.balance = 0.001;
+  business.accountTransactions.push({
+    id: 99,
+    userId: CLIENT_USER_ID,
+    type: "ADMIN_CREDIT",
+    usageCategory: "ADMIN_CREDIT",
+    referenceType: "ADMIN_OPERATION",
+    amount: 0.001,
+    beforeBalance: 0,
+    afterBalance: 0.001,
+    reason: "非法分以下精度",
+    operator: "attacker",
+    referenceNo: null,
+    createdAt: "2026-08-01T12:00:00Z",
+  });
+  const fallback = createPrototypeState();
+  const restored = loadPersistedPrototype(
+    JSON.stringify({
+      version: 5,
+      business,
+      client: createTelegramClientState(),
+    }),
+    fallback,
+    createTelegramClientState(),
+  );
+  assert.deepEqual(restored.business, fallback);
 });
 
 function pendingRechargeOrder(template, overrides) {
@@ -236,6 +645,8 @@ function appendSecondSuccessRecharge(business) {
     id: 2,
     userId: user.userId,
     type: "RECHARGE",
+    usageCategory: "RECHARGE",
+    referenceType: "RECHARGE_ORDER",
     amount: order.receivedAmount,
     beforeBalance: 0,
     afterBalance: order.receivedAmount,
@@ -309,6 +720,107 @@ function createQuarantinedRechargeReviewWithoutLedger() {
   );
 }
 
+function createUnsafeUserBalancePersistenceState() {
+  const business = createQuarantinedRechargeReviewWithoutLedger();
+  const firstOrder = business.rechargeOrders.find(
+    (row) => row.status === "REVIEW" && row.userId === CLIENT_USER_ID,
+  );
+  assert.ok(firstOrder);
+  const firstRecord = business.rechargeRecords.find(
+    (row) => row.referenceOrderId === firstOrder.id,
+  );
+  assert.ok(firstRecord);
+  const safeHalfBalance = 45035996273704.96;
+  Object.assign(firstOrder, {
+    baseAmount: 45035996273704,
+    decimalSuffix: 0.96,
+    payableAmount: safeHalfBalance,
+    receivedAmount: safeHalfBalance,
+  });
+  firstRecord.amount = safeHalfBalance;
+
+  const secondOrder = {
+    ...structuredClone(firstOrder),
+    id: 3,
+    rechargeNo: "GYRECH-UNSAFE-CENTS-SECOND",
+    txHash: "0xunsafe-cents-second",
+    createdAt: "2026-07-30T08:25:41Z",
+    expiresAt: "2026-07-30T08:40:41.000Z",
+    detectedAt: "2026-07-30T08:26:01Z",
+    reviewedAt: "2026-07-30T08:26:11Z",
+  };
+  const secondRecord = {
+    ...structuredClone(firstRecord),
+    id: 3,
+    rechargeNo: secondOrder.rechargeNo,
+    referenceOrderId: secondOrder.id,
+    txHash: secondOrder.txHash,
+    createdAt: "2026-07-30T08:26:06Z",
+  };
+  business.rechargeOrders.push(secondOrder);
+  business.rechargeRecords.push(secondRecord);
+  const user = business.users.find((row) => row.userId === CLIENT_USER_ID);
+  assert.ok(user);
+  user.balance = safeHalfBalance + safeHalfBalance;
+  return business;
+}
+
+function createUnsafeTransactionMoneyPersistenceState(field) {
+  const business = createQuarantinedRechargeReviewWithoutLedger();
+  const quarantinedOrder = business.rechargeOrders.find(
+    (row) => row.status === "REVIEW" && row.userId === CLIENT_USER_ID,
+  );
+  assert.ok(quarantinedOrder);
+  const transaction = {
+    id: 99,
+    userId: CLIENT_USER_ID,
+    type: "ADMIN_CREDIT",
+    usageCategory: "ADMIN_CREDIT",
+    referenceType: "ADMIN_OPERATION",
+    amount: 0,
+    beforeBalance: 0,
+    afterBalance: 0,
+    reason: "非法安全分值",
+    operator: "attacker",
+    referenceNo: quarantinedOrder.rechargeNo,
+    createdAt: "2026-07-30T08:27:00Z",
+  };
+  transaction[field] = 90071992547409.92;
+  business.accountTransactions.push(transaction);
+  return business;
+}
+
+for (const [label, createBusiness] of [
+  ["user balance", createUnsafeUserBalancePersistenceState],
+  ["transaction amount", () =>
+    createUnsafeTransactionMoneyPersistenceState("amount")],
+  ["transaction before balance", () =>
+    createUnsafeTransactionMoneyPersistenceState("beforeBalance")],
+  ["transaction after balance", () =>
+    createUnsafeTransactionMoneyPersistenceState("afterBalance")],
+]) {
+  test(`rejects unsafe-cent ${label} in v5`, () => {
+    const business = createBusiness();
+    business.now = "2026-08-02T00:00:00Z";
+    const client = {
+      ...createTelegramClientState(),
+      scene: "ACCOUNT_TRANSACTIONS",
+      recordPage: 2,
+    };
+    const fallbackBusiness = createPrototypeState();
+    const fallbackClient = createTelegramClientState();
+
+    const restored = loadPersistedPrototype(
+      serializePrototype(business, client),
+      fallbackBusiness,
+      fallbackClient,
+    );
+
+    assert.deepEqual(restored.business, fallbackBusiness, label);
+    assert.deepEqual(restored.client, fallbackClient, label);
+  });
+}
+
 test("client state starts at home without a duplicate balance", () => {
   const client = createTelegramClientState();
 
@@ -363,7 +875,7 @@ test("persisted prototype state round-trips with a version", () => {
   );
 
   assert.equal(restored.client.userId, CLIENT_USER_ID);
-  assert.equal(JSON.parse(serializePrototype(business, client)).version, 4);
+  assert.equal(JSON.parse(serializePrototype(business, client)).version, 5);
   assert.equal(restored.business.users.length, business.users.length);
   assert.equal(restored.business.numbers.length, business.numbers.length);
 });
@@ -491,6 +1003,8 @@ test("version 3 accepts only explicitly quarantined recharge review evidence", (
       id: 99,
       userId: CLIENT_USER_ID,
       type: "ADMIN_CREDIT",
+      usageCategory: "ADMIN_CREDIT",
+      referenceType: "ADMIN_OPERATION",
       amount: values.amount,
       beforeBalance: values.beforeBalance,
       afterBalance: values.afterBalance,
@@ -531,6 +1045,8 @@ for (const [offsetKind, laterAt, earlierAt] of [
         id: 98,
         userId: CLIENT_USER_ID,
         type: "ADMIN_CREDIT",
+        usageCategory: "ADMIN_CREDIT",
+        referenceType: "ADMIN_OPERATION",
         amount: 5,
         beforeBalance: 100.01,
         afterBalance: 105.01,
@@ -543,6 +1059,8 @@ for (const [offsetKind, laterAt, earlierAt] of [
         id: 99,
         userId: CLIENT_USER_ID,
         type: "ADMIN_CREDIT",
+        usageCategory: "ADMIN_CREDIT",
+        referenceType: "ADMIN_OPERATION",
         amount: 5,
         beforeBalance: 105.01,
         afterBalance: 110.01,
@@ -570,6 +1088,8 @@ test("version 3 round-trips absolute ledger order across a quarantine boundary",
       id: 98,
       userId: CLIENT_USER_ID,
       type: "ADMIN_CREDIT",
+      usageCategory: "ADMIN_CREDIT",
+      referenceType: "ADMIN_OPERATION",
       amount: 5,
       beforeBalance: 0,
       afterBalance: 5,
@@ -582,6 +1102,8 @@ test("version 3 round-trips absolute ledger order across a quarantine boundary",
       id: 99,
       userId: CLIENT_USER_ID,
       type: "ADMIN_CREDIT",
+      usageCategory: "ADMIN_CREDIT",
+      referenceType: "ADMIN_OPERATION",
       amount: 5,
       beforeBalance: 105.01,
       afterBalance: 110.01,
