@@ -188,6 +188,9 @@ export default function UserAdminPage({
     }
     if (notifiedMissingUserId.current === selectedUserId) return;
     notifiedMissingUserId.current = selectedUserId;
+    // The selected entity disappeared outside this component; clear that stale
+    // interaction token once so a later sync cannot reopen the drawer.
+    setSelectedUserId(null);
     setToast("用户数据已不存在");
   }, [selectedUser, selectedUserId, setToast]);
 

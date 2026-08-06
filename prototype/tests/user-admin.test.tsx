@@ -163,6 +163,8 @@ function UserRemovalHarness({
   toasts: string[];
 }) {
   const [state, setState] = React.useState(initialState);
+  const removedUser = initialState.users.find((user) => user.userId === userId);
+  assert.ok(removedUser);
   return (
     <>
       <UserAdminPage
@@ -176,6 +178,14 @@ function UserRemovalHarness({
         users: current.users.filter((user) => user.userId !== userId),
       }))}>
         删除测试用户
+      </button>
+      <button onClick={() => setState((current) => ({
+        ...current,
+        users: current.users.some((user) => user.userId === userId)
+          ? current.users
+          : [...current.users, removedUser],
+      }))}>
+        还原测试用户
       </button>
     </>
   );
@@ -392,7 +402,8 @@ test("a vanished selected user closes once and reports a non-destructive toast",
   assert.doesNotMatch(textContent(renderer.root), /用户账户详情/);
   assert.deepEqual(toasts, ["用户数据已不存在"]);
 
-  await act(async () => findButtonByText(renderer.root, "删除测试用户").props.onClick());
+  await act(async () => findButtonByText(renderer.root, "还原测试用户").props.onClick());
+  assert.doesNotMatch(textContent(renderer.root), /用户账户详情/);
   assert.deepEqual(toasts, ["用户数据已不存在"]);
 });
 
