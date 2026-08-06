@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  useEffect,
   useState,
   type Dispatch,
   type ReactNode,
@@ -24,18 +25,27 @@ import {
 } from "./prototype-state.mjs";
 import {
   adjustUserBalance,
-  filterUsers,
   getUserCenterMetrics,
   getUserDetail,
   setUserFrozen,
 } from "./user-account-state.mjs";
+import {
+  getUserBalanceUsage,
+  getUserBalanceUsageRows,
+} from "./user-balance-usage.mjs";
+import {
+  formatMoney,
+  formatSignedMoney,
+  UserBalanceSummary,
+  UserFundLedger,
+  type FundPreset,
+} from "./user-funds";
 
 type DetailTab =
-  | "basic"
-  | "assets"
-  | "recharges"
-  | "transactions"
-  | "rentals";
+  | "overview"
+  | "funds"
+  | "rentals"
+  | "assets";
 type UserCenterTab = "account" | "orders" | "settings";
 
 type AdjustmentForm = {
@@ -52,36 +62,18 @@ type BalanceAdjustmentInput = AdjustmentForm & {
 type BusinessState = ReturnType<typeof createPrototypeState>;
 type User = BusinessState["users"][number];
 type UserListItem = User & {
-  activeRentalCount: number;
-  totalRecharge: number;
+  currentBalance: number;
+  cumulativeRecharge: number;
+  cumulativeSpend: number;
+  adminNetAdjustment: number;
+  isBalanced: boolean;
+  latestTransactionAt: string | null;
 };
 type AssetPurchase = BusinessState["assetPurchaseRecords"][number];
 type Rental = BusinessState["rentals"][number];
-type RechargeRecord = {
-  id: string | number;
-  rechargeNo: string;
-  amount: number;
-  method: string;
-  status: string;
-  createdAt: string;
-};
-type AccountTransaction = {
-  id: string | number;
-  type: string;
-  amount: number;
-  beforeBalance: number;
-  afterBalance: number;
-  reason: string;
-  operator: string;
-  createdAt: string;
-};
 type UserDetail = {
   user: User;
-  activeRentalCount: number;
-  totalRecharge: number;
   assetPurchases: AssetPurchase[];
-  rechargeRecords: RechargeRecord[];
-  accountTransactions: AccountTransaction[];
   rentals: Rental[];
 };
 
@@ -90,6 +82,7 @@ type UserAdminPageProps = {
   setState: Dispatch<SetStateAction<BusinessState>>;
   setToast: (message: string) => void;
   nowIso: string;
+  onOpenRental?: (referenceNo: string) => void;
 };
 
 export function createBalanceAdjustmentUpdater(
@@ -101,18 +94,13 @@ export function createBalanceAdjustmentUpdater(
 }
 
 const detailTabs: { key: DetailTab; label: string }[] = [
-  { key: "basic", label: "基本资料" },
+  { key: "overview", label: "账户总览" },
+  { key: "funds", label: "资金明细" },
+  { key: "rentals", label: "租赁记录" },
   { key: "assets", label: "资产历史" },
-  { key: "recharges", label: "充值记录" },
-  { key: "transactions", label: "账变记录" },
-  { key: "rentals", label: "租赁订单" },
 ];
 
-const money = (value: number) =>
-  `${new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value)} U`;
+const money = formatMoney;
 
 const dateTime = (value?: string | null) => formatDateTime(value);
 
@@ -126,11 +114,14 @@ const assetTypeLabel: Record<string, string> = {
   USERNAME: "用户名",
 };
 
-const transactionTypeLabel: Record<string, string> = {
+const fundCategoryLabel: Record<string, string> = {
+  RECHARGE: "充值",
+  NUMBER_RENTAL: "号码租赁",
+  RENTAL_RENEWAL: "续租",
+  PACKAGE_UPGRADE: "套餐升级",
+  OTHER_CONSUMPTION: "其他消费",
   ADMIN_CREDIT: "后台加款",
   ADMIN_DEBIT: "后台扣款",
-  RECHARGE: "充值",
-  BALANCE_PAYMENT: "余额支付",
 };
 
 const rentalStatusLabel: Record<string, string> = {
@@ -148,6 +139,7 @@ export default function UserAdminPage({
   setState,
   setToast,
   nowIso,
+  onOpenRental,
 }: UserAdminPageProps) {
   const [userCenterTab, setUserCenterTab] = useState<UserCenterTab>("account");
   const [draftKeyword, setDraftKeyword] = useState("");
@@ -156,7 +148,9 @@ export default function UserAdminPage({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<DetailTab>("basic");
+  const [detailTab, setDetailTab] = useState<DetailTab>("overview");
+  const [fundPreset, setFundPreset] = useState<FundPreset>("ALL");
+  const [focusedRechargeNo, setFocusedRechargeNo] = useState<string | null>(null);
   const [adjustingUserId, setAdjustingUserId] = useState<string | null>(null);
   const [adjustment, setAdjustment] = useState<AdjustmentForm>({
     direction: "CREDIT",
@@ -167,12 +161,15 @@ export default function UserAdminPage({
   const [freezeUserId, setFreezeUserId] = useState<string | null>(null);
 
   const metrics = getUserCenterMetrics(state, nowIso);
-  const filteredRows = filterUsers(state, filters);
+  const filteredRows = getUserBalanceUsageRows(state, filters);
   const pageData = paginateRows(filteredRows, page, pageSize) as {
     rows: UserListItem[];
     page: number;
   };
-  const selectedDetail = (selectedUserId
+  const selectedUser = selectedUserId
+    ? state.users.find((user) => user.userId === selectedUserId)
+    : null;
+  const selectedDetail = (selectedUserId && selectedUser
     ? getUserDetail(state, selectedUserId)
     : null) as UserDetail | null;
   const adjustingUser = adjustingUserId
@@ -181,6 +178,12 @@ export default function UserAdminPage({
   const freezingUser = freezeUserId
     ? state.users.find((user) => user.userId === freezeUserId)
     : null;
+
+  useEffect(() => {
+    if (!selectedUserId || selectedUser) return;
+    setSelectedUserId(null);
+    setToast("用户数据已不存在");
+  }, [selectedUser, selectedUserId, setToast]);
 
   const metricCards = [
     {
@@ -227,7 +230,14 @@ export default function UserAdminPage({
 
   const openDetail = (userId: string) => {
     setSelectedUserId(userId);
-    setDetailTab("basic");
+    setDetailTab("overview");
+    setFundPreset("ALL");
+  };
+
+  const openFundDetail = (userId: string, preset: FundPreset) => {
+    setSelectedUserId(userId);
+    setFundPreset(preset);
+    setDetailTab("funds");
   };
 
   const openAdjustment = (userId: string) => {
@@ -368,16 +378,21 @@ export default function UserAdminPage({
                 <th>用户名</th>
                 <th>UID</th>
                 <th>当前余额</th>
-                <th>有效租赁</th>
                 <th>累计充值</th>
+                <th>累计消费</th>
+                <th>后台净调整</th>
+                <th>资金状态</th>
+                <th>最近资金变动</th>
                 <th>账户状态</th>
-                <th>最后活跃时间</th>
                 <th className="sticky-action">操作</th>
               </tr>
             </thead>
             <tbody>
               {pageData.rows.map((user) => (
-                <tr key={user.userId}>
+                <tr
+                  className={user.isBalanced ? undefined : "fund-risk-row"}
+                  key={user.userId}
+                >
                   <td>
                     <span className="user-cell">
                       <i>{user.userName.slice(0, 1).toUpperCase()}</i>
@@ -385,9 +400,42 @@ export default function UserAdminPage({
                     </span>
                   </td>
                   <td className="user-id-cell">{user.userId}</td>
-                  <td className="money-cell">{money(user.balance)}</td>
-                  <td>{user.activeRentalCount} 笔</td>
-                  <td>{money(user.totalRecharge)}</td>
+                  <td className="money-cell">{money(user.currentBalance)}</td>
+                  <td>
+                    <button
+                      className="link-button"
+                      onClick={() => openFundDetail(user.userId, "RECHARGE")}
+                    >
+                      {money(user.cumulativeRecharge)}
+                    </button>
+                  </td>
+                  <td>
+                    <button
+                      className="link-button"
+                      onClick={() => openFundDetail(user.userId, "CONSUMPTION")}
+                    >
+                      {money(user.cumulativeSpend)}
+                    </button>
+                  </td>
+                  <td>
+                    <button
+                      className="link-button"
+                      onClick={() => openFundDetail(user.userId, "ADMIN")}
+                    >
+                      {formatSignedMoney(user.adminNetAdjustment)}
+                    </button>
+                  </td>
+                  <td>
+                    <span
+                      className={`account-state-chip ${
+                        user.isBalanced ? "fund-balanced" : "fund-unbalanced"
+                      }`}
+                    >
+                      <i />
+                      {user.isBalanced ? "账务平衡" : "账务异常"}
+                    </span>
+                  </td>
+                  <td>{dateTime(user.latestTransactionAt)}</td>
                   <td>
                     <span
                       className={`account-state-chip ${user.status.toLowerCase()}`}
@@ -396,13 +444,15 @@ export default function UserAdminPage({
                       {accountStatusLabel[user.status] ?? user.status}
                     </span>
                   </td>
-                  <td>{dateTime(user.lastActiveAt)}</td>
                   <td className="sticky-action">
                     <div className="user-row-actions">
                       <button onClick={() => openDetail(user.userId)}>
                         查看详情
                       </button>
-                      <button onClick={() => openAdjustment(user.userId)}>
+                      <button
+                        disabled={user.status === "FROZEN"}
+                        onClick={() => openAdjustment(user.userId)}
+                      >
                         调整余额
                       </button>
                       <span className="user-freeze-control">
@@ -415,7 +465,7 @@ export default function UserAdminPage({
                         >
                           <i />
                         </button>
-                        <small>冻结</small>
+                        <small>资金冻结</small>
                       </span>
                     </div>
                   </td>
@@ -441,10 +491,17 @@ export default function UserAdminPage({
 
       {selectedDetail && (
         <UserDetailDrawer
+          state={state}
           detail={selectedDetail}
           tab={detailTab}
+          fundPreset={fundPreset}
           onTab={setDetailTab}
           onClose={() => setSelectedUserId(null)}
+          onOpenRechargeOrder={(referenceNo) => {
+            setFocusedRechargeNo(referenceNo);
+            setUserCenterTab("orders");
+          }}
+          onOpenRental={(referenceNo) => onOpenRental?.(referenceNo)}
         />
       )}
 
@@ -474,6 +531,12 @@ export default function UserAdminPage({
           setState={setState}
           setToast={setToast}
           nowIso={nowIso}
+          focusRechargeNo={focusedRechargeNo}
+          onFocusConsumed={() => {
+            setFocusedRechargeNo((current) =>
+              current === focusedRechargeNo ? null : current
+            );
+          }}
           onOpenUser={(userId) => {
             setUserCenterTab("account");
             openDetail(userId);
@@ -488,16 +551,36 @@ export default function UserAdminPage({
 }
 
 function UserDetailDrawer({
+  state,
   detail,
   tab,
+  fundPreset,
   onTab,
   onClose,
+  onOpenRechargeOrder,
+  onOpenRental,
 }: {
+  state: BusinessState;
   detail: UserDetail;
   tab: DetailTab;
+  fundPreset: FundPreset;
   onTab: (tab: DetailTab) => void;
   onClose: () => void;
+  onOpenRechargeOrder: (referenceNo: string) => void;
+  onOpenRental: (referenceNo: string) => void;
 }) {
+  const summary = getUserBalanceUsage(state, detail.user.userId);
+  const highlightLatestAdjustment =
+    summary.latestTransactionAt === state.now &&
+    ["ADMIN_CREDIT", "ADMIN_DEBIT"].includes(
+      summary.latestTransaction?.usageCategory ?? "",
+    ) &&
+    [
+      "ALL",
+      "ADMIN",
+      summary.latestTransaction?.usageCategory,
+    ].includes(fundPreset);
+
   return (
     <div className="overlay">
       <aside className="drawer user-detail-drawer">
@@ -519,7 +602,7 @@ function UserDetailDrawer({
             {accountStatusLabel[detail.user.status] ?? detail.user.status}
           </span>
           <span>
-            余额 {money(detail.user.balance)} · 有效租赁 {detail.activeRentalCount} 笔
+            余额 {money(detail.user.balance)}
           </span>
         </div>
         <nav className="drawer-tabs user-drawer-tabs">
@@ -534,15 +617,26 @@ function UserDetailDrawer({
           ))}
         </nav>
         <div className="drawer-body">
-          {tab === "basic" && <BasicDetail detail={detail} />}
-          {tab === "assets" && <AssetRecords records={detail.assetPurchases} />}
-          {tab === "recharges" && (
-            <RechargeRecords records={detail.rechargeRecords} />
+          {tab === "overview" && (
+            <>
+              <UserBalanceSummary state={state} userId={detail.user.userId} />
+              <UserOverviewDetails state={state} detail={detail} />
+            </>
           )}
-          {tab === "transactions" && (
-            <TransactionRecords records={detail.accountTransactions} />
+          {tab === "funds" && (
+            <div className={highlightLatestAdjustment ? "fund-row-highlight" : undefined}>
+              <UserFundLedger
+                key={`${detail.user.userId}:${fundPreset}`}
+                state={state}
+                userId={detail.user.userId}
+                initialPreset={fundPreset}
+                onOpenRechargeOrder={onOpenRechargeOrder}
+                onOpenRental={onOpenRental}
+              />
+            </div>
           )}
           {tab === "rentals" && <RentalRecords records={detail.rentals} />}
+          {tab === "assets" && <AssetRecords records={detail.assetPurchases} />}
         </div>
         <footer className="drawer-footer">
           <button className="plain-button" onClick={onClose}>
@@ -554,14 +648,30 @@ function UserDetailDrawer({
   );
 }
 
-function BasicDetail({ detail }: { detail: UserDetail }) {
+function UserOverviewDetails({
+  state,
+  detail,
+}: {
+  state: BusinessState;
+  detail: UserDetail;
+}) {
+  const summary = getUserBalanceUsage(state, detail.user.userId);
+  const latestMovement = summary.latestTransaction
+    ? `${dateTime(summary.latestTransaction.createdAt)} · ${
+      fundCategoryLabel[summary.latestTransaction.usageCategory] ??
+      summary.latestTransaction.usageCategory ??
+      summary.latestTransaction.type
+    } · ${formatSignedMoney(summary.latestTransaction.amount)}`
+    : "暂无资金变动";
   const items: Array<[string, string]> = [
     ["用户名", detail.user.userName],
     ["UID", detail.user.userId],
     ["账户状态", accountStatusLabel[detail.user.status] ?? detail.user.status],
-    ["当前余额", money(detail.user.balance)],
     ["注册时间", dateTime(detail.user.registeredAt)],
     ["最后活跃时间", dateTime(detail.user.lastActiveAt)],
+    ["使用中租赁", `${summary.activeRentalCount} 笔`],
+    ["次数已用完", `${summary.quotaUsedRentalCount} 笔`],
+    ["最近资金变动", latestMovement],
   ];
   return (
     <div className="user-basic-grid">
@@ -590,52 +700,6 @@ function AssetRecords({ records }: { records: AssetPurchase[] }) {
             <small>{dateTime(record.createdAt)}</small>
           </div>
           <p>{record.orderNo} · {record.status}</p>
-        </article>
-      ))}
-    </div>
-  );
-}
-
-function RechargeRecords({ records }: { records: RechargeRecord[] }) {
-  if (!records.length) return <UserRecordsEmpty />;
-  return (
-    <div className="user-detail-records">
-      {records.map((record) => (
-        <article key={record.id}>
-          <div>
-            <strong>{record.rechargeNo}</strong>
-            <span>{record.method === "MOCK" ? "模拟充值" : record.method}</span>
-          </div>
-          <div className="record-meta">
-            <b className="ledger-amount credit">+{money(record.amount)}</b>
-            <small>{dateTime(record.createdAt)}</small>
-          </div>
-          <p>状态：{record.status === "SUCCESS" ? "成功" : record.status}</p>
-        </article>
-      ))}
-    </div>
-  );
-}
-
-function TransactionRecords({ records }: { records: AccountTransaction[] }) {
-  if (!records.length) return <UserRecordsEmpty />;
-  return (
-    <div className="user-detail-records">
-      {records.map((record) => (
-        <article key={record.id}>
-          <div>
-            <strong>{transactionTypeLabel[record.type] ?? record.type}</strong>
-            <span>{record.reason}</span>
-          </div>
-          <div className="record-meta">
-            <b className={`ledger-amount ${record.amount >= 0 ? "credit" : "debit"}`}>
-              {record.amount >= 0 ? "+" : "-"}{money(Math.abs(record.amount))}
-            </b>
-            <small>{dateTime(record.createdAt)}</small>
-          </div>
-          <p>
-            {money(record.beforeBalance)} → {money(record.afterBalance)} · 操作人 {record.operator}
-          </p>
         </article>
       ))}
     </div>

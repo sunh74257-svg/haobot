@@ -56,6 +56,15 @@ import UserAdminPage from "./user-admin";
 
 type PageKey = "overview" | "resources" | "rentals" | "users";
 type ResourceTab = "numbers" | "packages";
+type BusinessState = ReturnType<typeof createPrototypeState>;
+type RentalsPageProps = {
+  state: BusinessState;
+  setState: React.Dispatch<React.SetStateAction<BusinessState>>;
+  setToast: (message: string) => void;
+  nowIso: string;
+  focusReferenceNo?: string | null;
+  onFocusConsumed?: () => void;
+};
 
 const menus = [
   { key: "overview" as PageKey, label: "租赁概览", icon: LayoutDashboard },
@@ -119,6 +128,7 @@ export default function RentalAdminPrototype() {
   const [collapsed, setCollapsed] = useState(false);
   const [nowIso, setNowIso] = useState("2026-07-30T08:25:40Z");
   const [toast, setToast] = useState("");
+  const [focusedRentalReferenceNo, setFocusedRentalReferenceNo] = useState<string | null>(null);
 
   useEffect(() => {
     const restored = loadPersistedPrototype(
@@ -297,7 +307,18 @@ export default function RentalAdminPrototype() {
             />
           )}
           {activePage === "rentals" && (
-            <RentalsPage state={state} setState={setState} setToast={setToast} nowIso={nowIso} />
+            <RentalsPage
+              state={state}
+              setState={setState}
+              setToast={setToast}
+              nowIso={nowIso}
+              focusReferenceNo={focusedRentalReferenceNo}
+              onFocusConsumed={() => {
+                setFocusedRentalReferenceNo((current) =>
+                  current === focusedRentalReferenceNo ? null : current
+                );
+              }}
+            />
           )}
           {activePage === "users" && (
             <UserAdminPage
@@ -305,6 +326,10 @@ export default function RentalAdminPrototype() {
               setState={setState}
               setToast={setToast}
               nowIso={nowIso}
+              onOpenRental={(referenceNo) => {
+                setFocusedRentalReferenceNo(referenceNo);
+                navigate("rentals");
+              }}
             />
           )}
         </main>
@@ -582,7 +607,14 @@ function PackageNumberDetailDialog({ packageItem, numbers, onClose }: any) {
   return <Modal title="套餐适用号码" subtitle={`${packageItem.name} · 共 ${rows.length} 个号码`} onClose={onClose}><div className="package-number-detail">{rows.map((number: any) => <div key={number.id}><span className="phone-cell">{number.phoneNumber}</span><span className={`category-tag ${number.category === "NO_FOUR" ? "clean" : ""}`}>{number.category === "NO_FOUR" ? "无4" : "有4"}</span><StatusPill status={number.status} /><small>优先级 {number.priority}</small></div>)}</div><div className="modal-footer"><button className="primary-button" onClick={onClose}>关闭</button></div></Modal>;
 }
 
-function RentalsPage({ state, setState, setToast, nowIso }: any) {
+export function RentalsPage({
+  state,
+  setState,
+  setToast,
+  nowIso,
+  focusReferenceNo,
+  onFocusConsumed,
+}: RentalsPageProps) {
   const [tab, setTab] = useState("all");
   const [draftKeyword, setDraftKeyword] = useState("");
   const [draftPackageMode, setDraftPackageMode] = useState("");
@@ -599,6 +631,16 @@ function RentalsPage({ state, setState, setToast, nowIso }: any) {
   const pageData = paginateRows(filteredRows, page, pageSize);
   const actionLabels: Record<string, string> = { CONFIRM_PAYMENT: "人工确认支付", CANCEL: "取消订单", RENEW: "后台免费延长租期", ADJUST_USAGE: "调整使用次数", UPGRADE_UNLIMITED: "后台免费升级无限次", TERMINATE: "提前终止租赁" };
   const successLabels: Record<string, string> = { CONFIRM_PAYMENT: "支付状态已更新为已支付", CANCEL: "待支付订单已取消", RENEW: "租赁到期时间已更新", ADJUST_USAGE: "可用次数已调整", UPGRADE_UNLIMITED: "套餐已升级为无限次", TERMINATE: "租赁已提前终止，号码已释放" };
+  useEffect(() => {
+    if (!focusReferenceNo) return;
+    const matches = state.rentals.filter(
+      (rental) =>
+        rental.orderNo === focusReferenceNo ||
+        rental.rentalNo === focusReferenceNo,
+    );
+    setSelected(matches.length === 1 ? matches[0] : null);
+    onFocusConsumed?.();
+  }, [focusReferenceNo, onFocusConsumed, state.rentals]);
   const applyFilters = () => {
     setFilters({ keyword: draftKeyword, packageMode: draftPackageMode, paymentMethod: draftPaymentMethod });
     setPage(1);

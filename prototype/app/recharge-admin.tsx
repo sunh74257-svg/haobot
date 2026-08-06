@@ -22,6 +22,8 @@ type RechargePanelProps = {
   setToast: (message: string) => void;
   nowIso: string;
   onOpenUser?: (userId: string) => void;
+  focusRechargeNo?: string | null;
+  onFocusConsumed?: () => void;
 };
 
 type RechargeSettingsDraft = {
@@ -69,7 +71,15 @@ const statusLabel: Record<string, string> = {
   REVIEW: "人工复核",
 };
 
-export function RechargeOrdersPanel({ state, setState, setToast, nowIso, onOpenUser }: RechargePanelProps) {
+export function RechargeOrdersPanel({
+  state,
+  setState,
+  setToast,
+  nowIso,
+  onOpenUser,
+  focusRechargeNo,
+  onFocusConsumed,
+}: RechargePanelProps) {
   const [draftKeyword, setDraftKeyword] = useState("");
   const [draftStatus, setDraftStatus] = useState("");
   const [draftFromDate, setDraftFromDate] = useState("");
@@ -100,6 +110,15 @@ export function RechargeOrdersPanel({ state, setState, setToast, nowIso, onOpenU
     ["人工复核", metrics.reviewCount, AlertTriangle, "red"],
     ["今日到账", money(metrics.todayReceivedAmount), CircleDollarSign, "green"],
   ] as const;
+
+  useEffect(() => {
+    if (!focusRechargeNo) return;
+    const matches = state.rechargeOrders.filter(
+      (order) => order.rechargeNo === focusRechargeNo,
+    );
+    setSelectedOrderId(matches.length === 1 ? matches[0].id : null);
+    onFocusConsumed?.();
+  }, [focusRechargeNo, onFocusConsumed, state.rechargeOrders]);
 
   useEffect(() => {
     if (

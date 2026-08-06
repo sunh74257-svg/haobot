@@ -4,6 +4,7 @@ import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 
 import { createPrototypeState } from "../app/prototype-state.mjs";
+import { RechargeOrdersPanel } from "../app/recharge-admin";
 import { createRechargeOrder, detectRechargeOrder } from "../app/recharge-order-state.mjs";
 import UserAdminPage from "../app/user-admin";
 import { CLIENT_USER_ID, getUserById, setUserFrozen } from "../app/user-account-state.mjs";
@@ -51,6 +52,51 @@ function BackendHarness({
     </>
   );
 }
+
+test("recharge focus opens the exact order drawer and consumes the token", async () => {
+  const state = createPrototypeState();
+  const exact = state.rechargeOrders[0].rechargeNo;
+  let consumed = 0;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <RechargeOrdersPanel
+        state={state}
+        setState={() => {}}
+        setToast={() => {}}
+        nowIso={state.now}
+        focusRechargeNo={exact}
+        onFocusConsumed={() => { consumed += 1; }}
+      />,
+    );
+  });
+
+  assert.match(textContent(renderer.root), /充值订单详情/);
+  assert.match(textContent(renderer.root), new RegExp(exact));
+  assert.equal(consumed, 1);
+});
+
+test("recharge focus rejects a prefix while still consuming the token", async () => {
+  const state = createPrototypeState();
+  const exact = state.rechargeOrders[0].rechargeNo;
+  let consumed = 0;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <RechargeOrdersPanel
+        state={state}
+        setState={() => {}}
+        setToast={() => {}}
+        nowIso={state.now}
+        focusRechargeNo={exact.slice(0, -2)}
+        onFocusConsumed={() => { consumed += 1; }}
+      />,
+    );
+  });
+
+  assert.doesNotMatch(textContent(renderer.root), /充值订单详情/);
+  assert.equal(consumed, 1);
+});
 
 test("user center renders stable recharge order actions", async () => {
   const state = createPrototypeState();

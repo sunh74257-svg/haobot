@@ -5,7 +5,11 @@ import TestRenderer, { act } from "react-test-renderer";
 
 import { createPrototypeState } from "../app/prototype-state.mjs";
 import UserAdminPage, { createBalanceAdjustmentUpdater } from "../app/user-admin";
-import { CLIENT_USER_ID, getUserById } from "../app/user-account-state.mjs";
+import {
+  chargeUserBalance,
+  CLIENT_USER_ID,
+  getUserById,
+} from "../app/user-account-state.mjs";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,6 +28,119 @@ function findButtonByText(root: TestRenderer.ReactTestInstance, label: string) {
   return button;
 }
 
+function createUserAdminFundFixture() {
+  const state = createPrototypeState();
+  const rental = state.rentals.find((row) => row.userName === "vast_0427");
+  assert.ok(rental);
+  return {
+    state: chargeUserBalance(state, rental.userId, {
+      amount: 65,
+      referenceNo: rental.orderNo,
+      usageCategory: "NUMBER_RENTAL",
+      referenceType: "RENTAL_ORDER",
+      nowIso: "2026-08-01T10:00:00Z",
+    }),
+    userId: rental.userId,
+    rentalOrderNo: rental.orderNo,
+    rechargeNo: "GYRECH202607290900000001",
+  };
+}
+
+function UserAdminIntegrationHarness({
+  initialState,
+  onOpenRental,
+}: {
+  initialState: ReturnType<typeof createPrototypeState>;
+  onOpenRental: (referenceNo: string) => void;
+}) {
+  const [state, setState] = React.useState(initialState);
+  return (
+    <UserAdminPage
+      state={state}
+      setState={setState}
+      setToast={() => {}}
+      nowIso={state.now}
+      onOpenRental={onOpenRental}
+    />
+  );
+}
+
+async function renderUserAdmin(
+  initialState: ReturnType<typeof createPrototypeState>,
+  onOpenRental: (referenceNo: string) => void = () => {},
+) {
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <UserAdminIntegrationHarness
+        initialState={initialState}
+        onOpenRental={onOpenRental}
+      />,
+    );
+  });
+  return renderer;
+}
+
+function findUserRow(root: TestRenderer.ReactTestInstance, userId: string) {
+  const row = root.findAllByType("tr").find((item) =>
+    textContent(item).includes(userId)
+  );
+  assert.ok(row, `missing user row: ${userId}`);
+  return row;
+}
+
+async function clickUserRowAction(
+  root: TestRenderer.ReactTestInstance,
+  userId: string,
+  label: string,
+) {
+  const button = findUserRow(root, userId).findAllByType("button").find(
+    (item) => textContent(item) === label,
+  );
+  assert.ok(button, `missing ${label} action for ${userId}`);
+  await act(async () => button.props.onClick());
+}
+
+async function clickRowValue(
+  root: TestRenderer.ReactTestInstance,
+  userId: string,
+  columnLabel: string,
+) {
+  const headers = root.findAllByType("th");
+  const columnIndex = headers.findIndex(
+    (header) => textContent(header) === columnLabel,
+  );
+  assert.notEqual(columnIndex, -1, `missing column: ${columnLabel}`);
+  const cell = findUserRow(root, userId).findAllByType("td")[columnIndex];
+  assert.ok(cell, `missing ${columnLabel} cell for ${userId}`);
+  const button = cell.findAllByType("button")[0];
+  assert.ok(button, `${columnLabel} must be interactive`);
+  await act(async () => button.props.onClick());
+}
+
+async function clickLedgerReference(
+  root: TestRenderer.ReactTestInstance,
+  referenceNo: string,
+) {
+  const row = root.findAllByType("tr").find((item) =>
+    textContent(item).includes(referenceNo)
+  );
+  assert.ok(row, `missing ledger row: ${referenceNo}`);
+  const button = row.findAllByType("button").find(
+    (item) => textContent(item) === "查看关联业务",
+  );
+  assert.ok(button, `missing business action: ${referenceNo}`);
+  await act(async () => button.props.onClick());
+}
+
+async function clickFirstUserDetail(root: TestRenderer.ReactTestInstance) {
+  const button = root.findAllByType("button").find(
+    (item) => textContent(item) === "查看详情",
+  );
+  assert.ok(button, "missing first 查看详情 action");
+  await act(async () => button.props.onClick());
+}
+
 function UserAdminHarness({
   initialState,
   capture,
@@ -35,6 +152,201 @@ function UserAdminHarness({
   capture(state);
   return <UserAdminPage state={state} setState={setState} setToast={() => {}} nowIso={state.now} />;
 }
+
+function UserRemovalHarness({
+  initialState,
+  userId,
+  toasts,
+}: {
+  initialState: ReturnType<typeof createPrototypeState>;
+  userId: string;
+  toasts: string[];
+}) {
+  const [state, setState] = React.useState(initialState);
+  return (
+    <>
+      <UserAdminPage
+        state={state}
+        setState={setState}
+        setToast={(message) => toasts.push(message)}
+        nowIso={state.now}
+      />
+      <button onClick={() => setState((current) => ({
+        ...current,
+        users: current.users.filter((user) => user.userId !== userId),
+      }))}>
+        删除测试用户
+      </button>
+    </>
+  );
+}
+
+test("user list exposes the exact balance-usage columns and opens metric presets", async () => {
+  const fixture = createUserAdminFundFixture();
+  const expectedColumns = [
+    "用户名",
+    "UID",
+    "当前余额",
+    "累计充值",
+    "累计消费",
+    "后台净调整",
+    "资金状态",
+    "最近资金变动",
+    "账户状态",
+    "操作",
+  ];
+
+  for (const [column, preset] of [
+    ["累计充值", "RECHARGE"],
+    ["累计消费", "CONSUMPTION"],
+    ["后台净调整", "ADMIN"],
+  ] as const) {
+    const renderer = await renderUserAdmin(fixture.state);
+    assert.deepEqual(
+      renderer.root.findAllByType("th").map((header) => textContent(header)),
+      expectedColumns,
+    );
+    await clickRowValue(renderer.root, fixture.userId, column);
+    assert.match(textContent(renderer.root), /资金明细/);
+    assert.equal(
+      renderer.root.findByProps({ "aria-label": "资金类型" }).props.value,
+      preset,
+    );
+    await act(async () => renderer.unmount());
+  }
+});
+
+test("user detail uses exactly four tabs and keeps the selected user context", async () => {
+  const renderer = await renderUserAdmin(createPrototypeState());
+  await clickFirstUserDetail(renderer.root);
+  const selectedUserId = renderer.root.findAllByType("aside")[0]
+    .findAllByType("p")[0];
+  const selectedUserText = textContent(selectedUserId);
+  const drawerTabs = renderer.root.findByProps({ className: "drawer-tabs user-drawer-tabs" });
+  assert.deepEqual(
+    drawerTabs.findAllByType("button").map((button) => textContent(button)),
+    ["账户总览", "资金明细", "租赁记录", "资产历史"],
+  );
+  for (const tab of ["资金明细", "租赁记录", "资产历史", "账户总览"]) {
+    await act(async () => findButtonByText(renderer.root, tab).props.onClick());
+    assert.match(textContent(renderer.root), new RegExp(selectedUserText));
+  }
+  assert.doesNotMatch(textContent(renderer.root), /充值记录账变记录/);
+});
+
+test("fund references open the exact recharge order and forward the exact rental number", async () => {
+  const fixture = createUserAdminFundFixture();
+  const openedRentals: string[] = [];
+  const renderer = await renderUserAdmin(
+    fixture.state,
+    (referenceNo) => openedRentals.push(referenceNo),
+  );
+
+  await clickUserRowAction(renderer.root, fixture.userId, "查看详情");
+  await act(async () => findButtonByText(renderer.root, "资金明细").props.onClick());
+  await clickLedgerReference(renderer.root, fixture.rechargeNo);
+  assert.match(textContent(renderer.root), /充值订单详情/);
+  assert.match(textContent(renderer.root), new RegExp(fixture.rechargeNo));
+
+  await act(async () => findButtonByText(renderer.root, "关闭").props.onClick());
+  await act(async () => findButtonByText(renderer.root, "用户账户").props.onClick());
+  await act(async () => findButtonByText(renderer.root, "充值订单").props.onClick());
+  assert.doesNotMatch(textContent(renderer.root), /充值订单详情/);
+
+  await act(async () => findButtonByText(renderer.root, "用户账户").props.onClick());
+  await clickUserRowAction(renderer.root, fixture.userId, "查看详情");
+  await act(async () => findButtonByText(renderer.root, "资金明细").props.onClick());
+  await clickLedgerReference(renderer.root, fixture.rentalOrderNo);
+  assert.deepEqual(openedRentals, [fixture.rentalOrderNo]);
+});
+
+test("25.00U adjustment refreshes totals, appends a highlighted ADMIN_CREDIT row", async () => {
+  const initialState = createPrototypeState();
+  const user = initialState.users.find((row) => row.status === "ACTIVE");
+  assert.ok(user);
+  let latestState = initialState;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <UserAdminHarness
+        initialState={initialState}
+        capture={(state) => { latestState = state; }}
+      />,
+    );
+  });
+
+  await clickUserRowAction(renderer.root, user.userId, "查看详情");
+  await clickUserRowAction(renderer.root, user.userId, "调整余额");
+  const amount = renderer.root.findAllByType("input").find(
+    (input) => input.props.type === "number",
+  );
+  assert.ok(amount);
+  await act(async () => amount.props.onChange({ target: { value: "25.00" } }));
+  await act(async () => renderer.root.findByType("textarea").props.onChange({
+    target: { value: "Task 4 余额调整联动" },
+  }));
+  await act(async () => findButtonByText(renderer.root, "确认调整").props.onClick());
+
+  assert.equal(getUserById(latestState, user.userId).balance, user.balance + 25);
+  const added = (latestState.accountTransactions as unknown as Array<{
+    userId: string;
+    reason: string;
+    type: string;
+    amount: number;
+  }>).find(
+    (row) => row.userId === user.userId && row.reason === "Task 4 余额调整联动",
+  );
+  assert.ok(added);
+  assert.equal(added.type, "ADMIN_CREDIT");
+  assert.equal(added.amount, 25);
+  const expectedBalance = `${(user.balance + 25).toFixed(2)} U`;
+  assert.match(textContent(findUserRow(renderer.root, user.userId)), new RegExp(expectedBalance));
+  assert.match(
+    textContent(renderer.root.findByProps({ "aria-label": "用户资金概览" })),
+    new RegExp(expectedBalance),
+  );
+
+  await act(async () => findButtonByText(renderer.root, "资金明细").props.onClick());
+  const ledgerRow = renderer.root.findAllByType("tr").find(
+    (row) => textContent(row).includes("Task 4 余额调整联动"),
+  );
+  assert.ok(ledgerRow, "missing new adjustment ledger row");
+  assert.match(textContent(ledgerRow), /后台加款/);
+  assert.match(textContent(ledgerRow), /\+25\.00 U/);
+  const highlightTarget = renderer.root.findByProps({
+    className: "fund-row-highlight",
+  });
+  assert.equal(
+    highlightTarget.findByType("tbody").findAllByType("tr")[0],
+    ledgerRow,
+    "the new adjustment row must be the short-highlight target",
+  );
+});
+
+test("a vanished selected user closes once and reports a non-destructive toast", async () => {
+  const initialState = createPrototypeState();
+  const userId = initialState.users[0].userId;
+  const toasts: string[] = [];
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <UserRemovalHarness
+        initialState={initialState}
+        userId={userId}
+        toasts={toasts}
+      />,
+    );
+  });
+  await clickUserRowAction(renderer.root, userId, "查看详情");
+  assert.match(textContent(renderer.root), /用户账户详情/);
+
+  await act(async () => findButtonByText(renderer.root, "删除测试用户").props.onClick());
+  assert.doesNotMatch(textContent(renderer.root), /用户账户详情/);
+  assert.deepEqual(toasts, ["用户数据已不存在"]);
+
+  await act(async () => findButtonByText(renderer.root, "删除测试用户").props.onClick());
+  assert.deepEqual(toasts, ["用户数据已不存在"]);
+});
 
 test("admin balance updater applies to the latest synchronized state", () => {
   const initial = createPrototypeState();
@@ -74,7 +386,7 @@ test("rendered balance dialog adjusts the selected user's unique balance", async
       <UserAdminHarness initialState={initialState} capture={(state) => { latestState = state; }} />,
     );
   });
-  await act(async () => findButtonByText(renderer.root, "调整余额").props.onClick());
+  await clickUserRowAction(renderer.root, user.userId, "调整余额");
   const amount = renderer.root.findAllByType("input").find((input) => input.props.type === "number");
   assert.ok(amount);
   await act(async () => amount.props.onChange({ target: { value: "25" } }));
@@ -96,7 +408,8 @@ test("rendered freeze switch confirms an active user becomes frozen", async () =
       <UserAdminHarness initialState={initialState} capture={(state) => { latestState = state; }} />,
     );
   });
-  const switchControl = renderer.root.findAllByProps({ "aria-label": "账户冻结状态" }).find(
+  const switchControl = findUserRow(renderer.root, activeUser.userId)
+    .findAllByProps({ "aria-label": "账户冻结状态" }).find(
     (button) => button.props["aria-pressed"] === false,
   );
   assert.ok(switchControl);
@@ -104,4 +417,11 @@ test("rendered freeze switch confirms an active user becomes frozen", async () =
   await act(async () => findButtonByText(renderer.root, "确认冻结").props.onClick());
 
   assert.equal(getUserById(latestState, activeUser.userId).status, "FROZEN");
+  const frozenRow = findUserRow(renderer.root, activeUser.userId);
+  const adjustment = frozenRow.findAllByType("button").find(
+    (button) => textContent(button) === "调整余额",
+  );
+  assert.ok(adjustment);
+  assert.equal(adjustment.props.disabled, true);
+  assert.match(textContent(frozenRow), /查看详情调整余额资金冻结/);
 });
