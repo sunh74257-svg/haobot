@@ -53,27 +53,34 @@ function BackendHarness({
   );
 }
 
-test("recharge focus opens the exact order drawer and consumes the token", async () => {
+test("StrictMode recharge focus opens the exact drawer and consumes the token once", async () => {
   const state = createPrototypeState();
   const exact = state.rechargeOrders[0].rechargeNo;
   let consumed = 0;
   let renderer!: TestRenderer.ReactTestRenderer;
-  await act(async () => {
-    renderer = TestRenderer.create(
+  const focusedPanel = (focusRechargeNo: string | null) => (
+    <React.StrictMode>
       <RechargeOrdersPanel
         state={state}
         setState={() => {}}
         setToast={() => {}}
         nowIso={state.now}
-        focusRechargeNo={exact}
+        focusRechargeNo={focusRechargeNo}
         onFocusConsumed={() => { consumed += 1; }}
-      />,
-    );
+      />
+    </React.StrictMode>
+  );
+  await act(async () => {
+    renderer = TestRenderer.create(focusedPanel(exact));
   });
 
   assert.match(textContent(renderer.root), /充值订单详情/);
   assert.match(textContent(renderer.root), new RegExp(exact));
   assert.equal(consumed, 1);
+
+  await act(async () => renderer.update(focusedPanel(null)));
+  await act(async () => renderer.update(focusedPanel(exact)));
+  assert.equal(consumed, 2, "clearing allows the same recharge token again");
 });
 
 test("recharge focus rejects a prefix while still consuming the token", async () => {

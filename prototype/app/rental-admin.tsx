@@ -25,7 +25,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pagination } from "./admin-ui";
 import {
   applyRentalAction,
@@ -627,12 +627,18 @@ export function RentalsPage({
   const [reason, setReason] = useState("");
   const [duration, setDuration] = useState(30);
   const [usageDelta, setUsageDelta] = useState(1);
+  const consumedFocusToken = useRef<string | null>(null);
   const filteredRows = filterRentals(state.rentals, state.numbers, { ...filters, tab, nowIso });
   const pageData = paginateRows(filteredRows, page, pageSize);
   const actionLabels: Record<string, string> = { CONFIRM_PAYMENT: "人工确认支付", CANCEL: "取消订单", RENEW: "后台免费延长租期", ADJUST_USAGE: "调整使用次数", UPGRADE_UNLIMITED: "后台免费升级无限次", TERMINATE: "提前终止租赁" };
   const successLabels: Record<string, string> = { CONFIRM_PAYMENT: "支付状态已更新为已支付", CANCEL: "待支付订单已取消", RENEW: "租赁到期时间已更新", ADJUST_USAGE: "可用次数已调整", UPGRADE_UNLIMITED: "套餐已升级为无限次", TERMINATE: "租赁已提前终止，号码已释放" };
   useEffect(() => {
-    if (!focusReferenceNo) return;
+    if (!focusReferenceNo) {
+      consumedFocusToken.current = null;
+      return;
+    }
+    if (consumedFocusToken.current === focusReferenceNo) return;
+    consumedFocusToken.current = focusReferenceNo;
     const matches = state.rentals.filter(
       (rental) =>
         rental.orderNo === focusReferenceNo ||

@@ -96,6 +96,7 @@ export function RechargeOrdersPanel({
   const nextConfirmationToken = useRef(0);
   const appliedConfirmationToken = useRef<number | null>(null);
   const handledConfirmationToken = useRef<number | null>(null);
+  const consumedFocusToken = useRef<string | null>(null);
   const metrics = getRechargeOrderMetrics(state, nowIso);
   const filteredRows = filterRechargeOrders(state, filters) as RechargeOrder[];
   const pageData = paginateRows(filteredRows, page, pageSize) as {
@@ -112,7 +113,12 @@ export function RechargeOrdersPanel({
   ] as const;
 
   useEffect(() => {
-    if (!focusRechargeNo) return;
+    if (!focusRechargeNo) {
+      consumedFocusToken.current = null;
+      return;
+    }
+    if (consumedFocusToken.current === focusRechargeNo) return;
+    consumedFocusToken.current = focusRechargeNo;
     const matches = state.rechargeOrders.filter(
       (order) => order.rechargeNo === focusRechargeNo,
     );

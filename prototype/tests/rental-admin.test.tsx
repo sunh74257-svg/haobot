@@ -190,6 +190,15 @@ test("rental fund reference navigates the parent and opens the exact rental draw
         .findAllByProps({ "aria-current": "page" })
         .some((button) => textContent(button).includes("租赁管理")),
     );
+    assert.ok(
+      harness.renderer.root
+        .findAllByProps({ "data-testid": "top-tab" })
+        .some((button) =>
+          textContent(button).includes("租赁管理") &&
+          button.props.className === "active"
+        ),
+      "missing opened active rental top tab",
+    );
 
     const drawer = harness.renderer.root.findAllByType("aside").find(
       (item) => textContent(item).includes("租赁业务详情"),
@@ -208,28 +217,35 @@ test("rental fund reference navigates the parent and opens the exact rental draw
   }
 });
 
-test("rental focus opens an exact rentalNo and consumes the token", async () => {
+test("StrictMode rental focus opens an exact rentalNo and consumes the token once", async () => {
   const state = createPrototypeState();
   const exact = state.rentals.find((row) => row.rentalNo)?.rentalNo;
   assert.ok(exact);
   let consumed = 0;
   let renderer!: TestRenderer.ReactTestRenderer;
-  await act(async () => {
-    renderer = TestRenderer.create(
+  const focusedPage = (focusReferenceNo: string | null) => (
+    <React.StrictMode>
       <RentalsPage
         state={state}
         setState={() => {}}
         setToast={() => {}}
         nowIso={state.now}
-        focusReferenceNo={exact}
+        focusReferenceNo={focusReferenceNo}
         onFocusConsumed={() => { consumed += 1; }}
-      />,
-    );
+      />
+    </React.StrictMode>
+  );
+  await act(async () => {
+    renderer = TestRenderer.create(focusedPage(exact));
   });
 
   assert.match(textContent(renderer.root), /租赁业务详情/);
   assert.match(textContent(renderer.root), new RegExp(exact));
   assert.equal(consumed, 1);
+
+  await act(async () => renderer.update(focusedPage(null)));
+  await act(async () => renderer.update(focusedPage(exact)));
+  assert.equal(consumed, 2, "clearing allows the same rental token again");
 });
 
 test("rental focus requires an exact orderNo or rentalNo match", async () => {
