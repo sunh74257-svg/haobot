@@ -19,6 +19,25 @@ export const REFERENCE_TYPES = Object.freeze({
 const toCents = (amount) => Math.round(amount * 100);
 const fromCents = (cents) => cents / 100;
 
+function toSafeCents(amount) {
+  const cents = toCents(amount);
+  if (!Number.isSafeInteger(cents)) {
+    throw new Error("金额超过安全范围");
+  }
+  return cents;
+}
+
+function addSafeCents(left, right) {
+  if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right)) {
+    throw new Error("金额超过安全范围");
+  }
+  const result = left + right;
+  if (!Number.isSafeInteger(result)) {
+    throw new Error("金额超过安全范围");
+  }
+  return result;
+}
+
 function requireUser(state, userId) {
   const user = state.users.find((row) => row.userId === userId);
   if (!user) throw new Error("用户不存在");
@@ -57,12 +76,16 @@ function referenceExists(state, transaction) {
 function isLedgerContinuous(transactions, currentBalanceCents) {
   let runningBalanceCents = 0;
   for (const transaction of transactions) {
-    const beforeBalanceCents = toCents(transaction.beforeBalance);
-    const amountCents = toCents(transaction.amount);
-    const afterBalanceCents = toCents(transaction.afterBalance);
+    const beforeBalanceCents = toSafeCents(transaction.beforeBalance);
+    const amountCents = toSafeCents(transaction.amount);
+    const afterBalanceCents = toSafeCents(transaction.afterBalance);
+    const calculatedAfterBalanceCents = addSafeCents(
+      beforeBalanceCents,
+      amountCents,
+    );
     if (
       beforeBalanceCents !== runningBalanceCents ||
-      beforeBalanceCents + amountCents !== afterBalanceCents
+      calculatedAfterBalanceCents !== afterBalanceCents
     ) {
       return false;
     }
@@ -77,34 +100,45 @@ export function getUserBalanceUsage(state, userId) {
     .filter((row) => row.userId === userId)
     .slice()
     .sort((a, b) => -newestFirst(a, b));
-  const currentBalanceCents = toCents(user.balance);
+  const currentBalanceCents = toSafeCents(user.balance);
   const cumulativeRechargeCents = state.rechargeRecords
     .filter((row) => row.userId === userId && row.status === "SUCCESS")
-    .reduce((sum, row) => sum + toCents(row.amount), 0);
+    .reduce(
+      (sum, row) => addSafeCents(sum, toSafeCents(row.amount)),
+      0,
+    );
   const cumulativeSpendCents = transactions.reduce((sum, row) => {
-    const amountCents = toCents(row.amount);
+    const amountCents = toSafeCents(row.amount);
     return row.type === "BALANCE_PAYMENT" && amountCents < 0
-      ? sum - amountCents
+      ? addSafeCents(sum, -amountCents)
       : sum;
   }, 0);
   const adminCreditCents = transactions.reduce(
     (sum, row) =>
-      row.type === "ADMIN_CREDIT" ? sum + toCents(row.amount) : sum,
+      row.type === "ADMIN_CREDIT"
+        ? addSafeCents(sum, toSafeCents(row.amount))
+        : sum,
     0,
   );
   const adminDebitCents = transactions.reduce(
     (sum, row) =>
       row.type === "ADMIN_DEBIT"
-        ? sum + Math.abs(toCents(row.amount))
+        ? addSafeCents(sum, Math.abs(toSafeCents(row.amount)))
         : sum,
     0,
   );
-  const expectedBalanceCents =
-    cumulativeRechargeCents +
-    adminCreditCents -
-    cumulativeSpendCents -
-    adminDebitCents;
-  const differenceCents = currentBalanceCents - expectedBalanceCents;
+  const adminNetAdjustmentCents = addSafeCents(
+    adminCreditCents,
+    -adminDebitCents,
+  );
+  const expectedBalanceCents = addSafeCents(
+    addSafeCents(cumulativeRechargeCents, adminCreditCents),
+    addSafeCents(-cumulativeSpendCents, -adminDebitCents),
+  );
+  const differenceCents = addSafeCents(
+    currentBalanceCents,
+    -expectedBalanceCents,
+  );
   const isBalanced =
     differenceCents === 0 &&
     isLedgerContinuous(transactions, currentBalanceCents);
@@ -120,7 +154,7 @@ export function getUserBalanceUsage(state, userId) {
     cumulativeSpend: fromCents(cumulativeSpendCents),
     adminCredit: fromCents(adminCreditCents),
     adminDebit: fromCents(adminDebitCents),
-    adminNetAdjustment: fromCents(adminCreditCents - adminDebitCents),
+    adminNetAdjustment: fromCents(adminNetAdjustmentCents),
     expectedBalance: fromCents(expectedBalanceCents),
     difference: fromCents(differenceCents),
     isBalanced,

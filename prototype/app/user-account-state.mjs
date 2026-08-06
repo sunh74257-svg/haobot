@@ -13,6 +13,17 @@ const CONSUMPTION_CATEGORIES = new Set([
 const toCents = (amount) => Math.round(amount * 100);
 const fromCents = (cents) => cents / 100;
 
+function addSafeCents(left, right) {
+  if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right)) {
+    throw new Error("金额超过安全范围");
+  }
+  const result = left + right;
+  if (!Number.isSafeInteger(result)) {
+    throw new Error("金额超过安全范围");
+  }
+  return result;
+}
+
 function newestFirst(a, b) {
   return (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
 }
@@ -191,7 +202,7 @@ function appendTransaction(state, user, transaction) {
     ) + 1;
   const beforeBalanceCents = toCents(user.balance);
   const amountCents = toCents(transaction.amount);
-  const afterBalanceCents = beforeBalanceCents + amountCents;
+  const afterBalanceCents = addSafeCents(beforeBalanceCents, amountCents);
   if (afterBalanceCents < 0) throw new Error("余额不足");
   const beforeBalance = fromCents(beforeBalanceCents);
   const amount = fromCents(amountCents);
@@ -223,15 +234,29 @@ function isUserLedgerConsistent(state, userId) {
     const beforeBalanceCents = toCents(transaction.beforeBalance);
     const amountCents = toCents(transaction.amount);
     const afterBalanceCents = toCents(transaction.afterBalance);
+    let calculatedAfterBalanceCents;
+    try {
+      calculatedAfterBalanceCents = addSafeCents(
+        beforeBalanceCents,
+        amountCents,
+      );
+    } catch {
+      return false;
+    }
     if (
+      !Number.isSafeInteger(afterBalanceCents) ||
       beforeBalanceCents !== balanceCents ||
-      afterBalanceCents !== beforeBalanceCents + amountCents
+      afterBalanceCents !== calculatedAfterBalanceCents
     ) {
       return false;
     }
     balanceCents = afterBalanceCents;
   }
-  return toCents(user.balance) === balanceCents;
+  const userBalanceCents = toCents(user.balance);
+  return (
+    Number.isSafeInteger(userBalanceCents) &&
+    userBalanceCents === balanceCents
+  );
 }
 
 function rechargeEffectsError(message = "充值记录副作用不一致") {

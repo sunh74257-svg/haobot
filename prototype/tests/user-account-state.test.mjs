@@ -245,6 +245,29 @@ test("admin adjustments accept cents, reject over-precision, and use cent arithm
   );
 });
 
+test("admin adjustment rejects a resulting balance outside safe cents", () => {
+  let state = adjustUserBalance(createPrototypeState(), CLIENT_USER_ID, {
+    direction: "CREDIT",
+    amount: 90071992547409.9,
+    reason: "达到安全分值上界",
+    operator: "vast",
+    nowIso: "2026-07-30T09:10:00Z",
+  });
+  const beforeOverflow = structuredClone(state);
+
+  assert.throws(
+    () => adjustUserBalance(state, CLIENT_USER_ID, {
+      direction: "CREDIT",
+      amount: 0.01,
+      reason: "超过安全分值上界",
+      operator: "vast",
+      nowIso: "2026-07-30T09:11:00Z",
+    }),
+    /金额超过安全范围/,
+  );
+  assert.deepEqual(state, beforeOverflow);
+});
+
 test("admin debit rejects a resulting negative balance without mutation", () => {
   const state = createPrototypeState();
   const transactionCount = state.accountTransactions.length;

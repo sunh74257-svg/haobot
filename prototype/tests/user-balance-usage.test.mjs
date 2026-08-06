@@ -86,6 +86,69 @@ test("derives lifetime balance usage without storing a second balance", () => {
   assert.equal(summary.latestTransaction.id, 101);
 });
 
+test("rejects cumulative recharge overflow from individually safe records", () => {
+  const state = createPrototypeState();
+  state.rechargeRecords.push(
+    {
+      id: 98,
+      userId: CLIENT_USER_ID,
+      rechargeNo: "GYRECH-SAFE-MAX",
+      amount: 90071992547409.9,
+      method: "MOCK",
+      status: "SUCCESS",
+      createdAt: "2026-08-01T08:00:00Z",
+    },
+    {
+      id: 99,
+      userId: CLIENT_USER_ID,
+      rechargeNo: "GYRECH-SAFE-OVERFLOW-TWO",
+      amount: 0.02,
+      method: "MOCK",
+      status: "SUCCESS",
+      createdAt: "2026-08-01T09:00:00Z",
+    },
+  );
+  const before = structuredClone(state);
+
+  assert.throws(
+    () => getUserBalanceUsage(state, CLIENT_USER_ID),
+    /金额超过安全范围/,
+  );
+  assert.deepEqual(state, before);
+});
+
+test("rejects expected-balance overflow across safe aggregate values", () => {
+  const state = createPrototypeState();
+  state.rechargeRecords.push({
+    id: 98,
+    userId: CLIENT_USER_ID,
+    rechargeNo: "GYRECH-SAFE-MAX",
+    amount: 90071992547409.9,
+    method: "MOCK",
+    status: "SUCCESS",
+    createdAt: "2026-08-01T08:00:00Z",
+  });
+  state.accountTransactions.push({
+    id: 99,
+    userId: CLIENT_USER_ID,
+    type: "ADMIN_CREDIT",
+    usageCategory: FUND_CATEGORIES.ADMIN_CREDIT,
+    referenceType: REFERENCE_TYPES.ADMIN_OPERATION,
+    amount: 0.02,
+    beforeBalance: 0,
+    afterBalance: 0.02,
+    reason: "安全汇总组合溢出",
+    operator: "vast",
+    referenceNo: null,
+    createdAt: "2026-08-01T09:00:00Z",
+  });
+
+  assert.throws(
+    () => getUserBalanceUsage(state, CLIENT_USER_ID),
+    /金额超过安全范围/,
+  );
+});
+
 test("flags a formula mismatch without changing state", () => {
   const state = createPrototypeState();
   const user = state.users[0];
