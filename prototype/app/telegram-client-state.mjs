@@ -143,7 +143,8 @@ function isNumberRow(row) {
     isNonEmptyString(row.phoneNumber) &&
     isNonEmptyString(row.status) &&
     isRecord(row.prices) &&
-    [30, 60, 90].every((days) => isFiniteNumber(row.prices[days])) &&
+    [30, 60, 90].every((days) => hasCentPrecision(row.prices[days])) &&
+    hasCentPrecision(row.revenue) &&
     isTimestamp(row.createdAt) &&
     isNullableTimestamp(row.startedAt) &&
     isNullableTimestamp(row.endsAt);
@@ -153,7 +154,8 @@ function isPackageRow(row) {
   return isRecord(row) &&
     isId(row.id) &&
     isNonEmptyString(row.name) &&
-    isFiniteNumber(row.basePrice) &&
+    hasCentPrecision(row.basePrice) &&
+    hasCentPrecision(row.unlimitedExtraFee) &&
     typeof row.enabled === "boolean" &&
     Array.isArray(row.numberIds);
 }
@@ -166,7 +168,11 @@ function isRentalRow(row) {
     isNonEmptyString(row.userName) &&
     isNonEmptyString(row.rentalStatus) &&
     isId(row.numberId) &&
-    isFiniteNumber(row.payableAmount) &&
+    hasCentPrecision(row.originalAmount) &&
+    hasCentPrecision(row.extraAmount) &&
+    hasCentPrecision(row.discountAmount) &&
+    hasCentPrecision(row.payableAmount) &&
+    hasCentPrecision(row.paidAmount) &&
     Array.isArray(row.usageRecords) &&
     Array.isArray(row.actionRecords) &&
     isTimestamp(row.createdAt) &&
@@ -257,7 +263,7 @@ function isAssetPurchaseRow(row) {
     isNonEmptyString(row.assetType) &&
     isNonEmptyString(row.assetValue) &&
     isNonEmptyString(row.orderNo) &&
-    isFiniteNumber(row.amount) &&
+    hasCentPrecision(row.amount) &&
     row.amount >= 0 &&
     isNonEmptyString(row.status) &&
     isTimestamp(row.createdAt);
@@ -296,6 +302,7 @@ function isRechargeOrderRow(row) {
     row.confirmations >= 0 &&
     row.confirmations <= row.requiredConfirmations &&
     Number.isInteger(row.baseAmount) &&
+    hasCentPrecision(row.baseAmount) &&
     row.baseAmount > 0 &&
     isFiniteNumber(row.decimalSuffix) &&
     hasCentPrecision(row.decimalSuffix) &&
@@ -305,7 +312,7 @@ function isRechargeOrderRow(row) {
     row.payableAmount ===
       Math.round((row.baseAmount + row.decimalSuffix) * 100) / 100 &&
     (row.receivedAmount === null || (
-      isFiniteNumber(row.receivedAmount) && row.receivedAmount > 0
+      hasCentPrecision(row.receivedAmount) && row.receivedAmount > 0
     )) &&
     [
       "PENDING",
@@ -395,7 +402,7 @@ function isRechargeOrderStatusMatrixValid(row) {
   if (row.status === "REVIEW") {
     const hasNoDetection = hasEmptyDetectionFields(row);
     const hasCompleteDetection =
-      isFiniteNumber(row.receivedAmount) &&
+      hasCentPrecision(row.receivedAmount) &&
       row.receivedAmount > 0 &&
       isNormalizedTxHash(row.txHash) &&
       isTimestamp(row.detectedAt);

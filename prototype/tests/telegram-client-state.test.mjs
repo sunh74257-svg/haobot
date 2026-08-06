@@ -821,6 +821,120 @@ for (const [label, createBusiness] of [
   });
 }
 
+function createSafeReviewRechargePersistenceState() {
+  const business = createPrototypeState();
+  const order = business.rechargeOrders[0];
+  business.rechargeRecords = [];
+  Object.assign(order, {
+    status: "REVIEW",
+    confirmations: 1,
+    reviewReason: "人工复核金额",
+    reviewKind: null,
+    previousStatus: null,
+    confirmedAt: null,
+    reviewedAt: "2026-07-30T08:27:00Z",
+  });
+  return business;
+}
+
+for (const [label, mutate, createBusiness = createPrototypeState] of [
+  ["number 30-day price", (business) => {
+    business.numbers[0].prices[30] = 90071992547409.92;
+  }],
+  ["number 60-day price", (business) => {
+    business.numbers[0].prices[60] = 90071992547409.92;
+  }],
+  ["number 90-day price", (business) => {
+    business.numbers[0].prices[90] = 90071992547409.92;
+  }],
+  ["number revenue", (business) => {
+    business.numbers[0].revenue = 90071992547409.92;
+  }],
+  ["package base price", (business) => {
+    business.packages[0].basePrice = 90071992547409.92;
+  }],
+  ["package unlimited extra fee", (business) => {
+    business.packages[0].unlimitedExtraFee = 90071992547409.92;
+  }],
+  ["rental original amount", (business) => {
+    business.rentals[0].originalAmount = 90071992547409.92;
+  }],
+  ["rental extra amount", (business) => {
+    business.rentals[0].extraAmount = 90071992547409.92;
+  }],
+  ["rental discount amount", (business) => {
+    business.rentals[0].discountAmount = 90071992547409.92;
+  }],
+  ["rental payable amount", (business) => {
+    business.rentals[0].payableAmount = 90071992547409.92;
+  }],
+  ["rental paid amount", (business) => {
+    business.rentals[0].paidAmount = 90071992547409.92;
+  }],
+  ["asset purchase amount", (business) => {
+    business.assetPurchaseRecords[0].amount = 90071992547409.92;
+  }],
+  ["review recharge received amount", (business) => {
+    business.rechargeOrders[0].receivedAmount = 90071992547409.92;
+  }, createSafeReviewRechargePersistenceState],
+]) {
+  test(`rejects unsafe-cent persisted ${label} in v5`, () => {
+    const business = createBusiness();
+    business.now = "2026-08-03T00:00:00Z";
+    const client = {
+      ...createTelegramClientState(),
+      scene: "ACCOUNT_TRANSACTIONS",
+      recordPage: 3,
+    };
+    const fallbackBusiness = createPrototypeState();
+    const fallbackClient = createTelegramClientState();
+    const baseline = loadPersistedPrototype(
+      serializePrototype(business, client),
+      fallbackBusiness,
+      fallbackClient,
+    );
+    assert.equal(baseline.business.now, business.now, `${label} baseline`);
+    assert.deepEqual(baseline.client, client, `${label} baseline client`);
+
+    const mutated = structuredClone(business);
+    mutate(mutated);
+    const restored = loadPersistedPrototype(
+      serializePrototype(mutated, client),
+      fallbackBusiness,
+      fallbackClient,
+    );
+
+    assert.deepEqual(restored.business, fallbackBusiness, label);
+    assert.deepEqual(restored.client, fallbackClient, label);
+  });
+}
+
+for (const [label, mutate] of [
+  ["recharge order base amount", (business) => {
+    business.rechargeOrders[0].baseAmount = 90071992547410;
+  }],
+  ["recharge order payable amount", (business) => {
+    business.rechargeOrders[0].payableAmount = 90071992547409.92;
+  }],
+]) {
+  test(`already rejects unsafe-cent persisted ${label} in v5`, () => {
+    const business = createPrototypeState();
+    business.now = "2026-08-03T00:00:00Z";
+    mutate(business);
+    const fallbackBusiness = createPrototypeState();
+    const fallbackClient = createTelegramClientState();
+
+    const restored = loadPersistedPrototype(
+      serializePrototype(business, createTelegramClientState()),
+      fallbackBusiness,
+      fallbackClient,
+    );
+
+    assert.deepEqual(restored.business, fallbackBusiness, label);
+    assert.deepEqual(restored.client, fallbackClient, label);
+  });
+}
+
 test("client state starts at home without a duplicate balance", () => {
   const client = createTelegramClientState();
 
