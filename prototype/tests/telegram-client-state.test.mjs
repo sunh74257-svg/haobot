@@ -821,22 +821,6 @@ for (const [label, createBusiness] of [
   });
 }
 
-function createSafeReviewRechargePersistenceState() {
-  const business = createPrototypeState();
-  const order = business.rechargeOrders[0];
-  business.rechargeRecords = [];
-  Object.assign(order, {
-    status: "REVIEW",
-    confirmations: 1,
-    reviewReason: "人工复核金额",
-    reviewKind: null,
-    previousStatus: null,
-    confirmedAt: null,
-    reviewedAt: "2026-07-30T08:27:00Z",
-  });
-  return business;
-}
-
 for (const [label, mutate, createBusiness = createPrototypeState] of [
   ["number 30-day price", (business) => {
     business.numbers[0].prices[30] = 90071992547409.92;
@@ -874,9 +858,6 @@ for (const [label, mutate, createBusiness = createPrototypeState] of [
   ["asset purchase amount", (business) => {
     business.assetPurchaseRecords[0].amount = 90071992547409.92;
   }],
-  ["review recharge received amount", (business) => {
-    business.rechargeOrders[0].receivedAmount = 90071992547409.92;
-  }, createSafeReviewRechargePersistenceState],
 ]) {
   test(`rejects unsafe-cent persisted ${label} in v5`, () => {
     const business = createBusiness();
@@ -934,6 +915,119 @@ for (const [label, mutate] of [
     assert.deepEqual(restored.client, fallbackClient, label);
   });
 }
+
+for (const [label, mutate] of [
+  ["max base amount", (settings) => {
+    settings.maxBaseAmount = 90071992547410;
+  }],
+  ["min and max base amounts", (settings) => {
+    settings.minBaseAmount = 90071992547410;
+    settings.maxBaseAmount = 90071992547410;
+  }],
+]) {
+  test(`rejects unsafe-cent persisted recharge settings ${label} in v5`, () => {
+    const business = createPrototypeState();
+    business.now = "2026-08-04T00:00:00Z";
+    const client = {
+      ...createTelegramClientState(),
+      scene: "ACCOUNT_TRANSACTIONS",
+      recordPage: 4,
+    };
+    const fallbackBusiness = createPrototypeState();
+    const fallbackClient = createTelegramClientState();
+    const baseline = loadPersistedPrototype(
+      serializePrototype(business, client),
+      fallbackBusiness,
+      fallbackClient,
+    );
+    assert.equal(baseline.business.now, business.now, `${label} baseline`);
+    assert.deepEqual(baseline.client, client, `${label} baseline client`);
+
+    const mutated = structuredClone(business);
+    mutate(mutated.rechargeSettings);
+    const restored = loadPersistedPrototype(
+      serializePrototype(mutated, client),
+      fallbackBusiness,
+      fallbackClient,
+    );
+
+    assert.deepEqual(restored.business, fallbackBusiness, label);
+    assert.deepEqual(restored.client, fallbackClient, label);
+  });
+}
+
+test("round-trips over-precision recharge review evidence in v5", () => {
+  const selectEvidence = (order) => ({
+    status: order.status,
+    receivedAmount: order.receivedAmount,
+    txHash: order.txHash,
+    detectedAt: order.detectedAt,
+    reviewedAt: order.reviewedAt,
+    reviewReason: order.reviewReason,
+    reviewKind: order.reviewKind,
+    previousStatus: order.previousStatus,
+    confirmations: order.confirmations,
+    confirmedAt: order.confirmedAt,
+    cancelledAt: order.cancelledAt,
+  });
+  const expectedEvidence = {
+    status: "REVIEW",
+    receivedAmount: 100.014,
+    txHash: "0xpersist-over-precision-review",
+    detectedAt: "2026-07-30T08:26:00Z",
+    reviewedAt: "2026-07-30T08:26:00Z",
+    reviewReason: "到账金额不匹配",
+    reviewKind: null,
+    previousStatus: "PENDING",
+    confirmations: 1,
+    confirmedAt: null,
+    cancelledAt: null,
+  };
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const reviewed = detectRechargeOrder(
+    created.state,
+    created.order.id,
+    100.014,
+    "0xpersist-over-precision-review",
+    "2026-07-30T08:26:00Z",
+  );
+  reviewed.now = "2026-08-04T00:00:00Z";
+  const evidence = reviewed.rechargeOrders.find(
+    (order) => order.id === created.order.id,
+  );
+  assert.deepEqual(selectEvidence(evidence), expectedEvidence);
+  const client = {
+    ...createTelegramClientState(),
+    scene: "RECHARGE_RESULT",
+    activeRechargeOrderId: created.order.id,
+  };
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+
+  const restored = loadPersistedPrototype(
+    serializePrototype(reviewed, client),
+    fallbackBusiness,
+    fallbackClient,
+  );
+  const restoredEvidence = restored.business.rechargeOrders.find(
+    (order) => order.id === created.order.id,
+  );
+
+  assert.equal(restored.business.now, reviewed.now);
+  assert.deepEqual(restored.client, client);
+  assert.deepEqual(selectEvidence(restoredEvidence), expectedEvidence);
+  assert.equal(restored.business.users.find(
+    (user) => user.userId === CLIENT_USER_ID,
+  ).balance, 0);
+  assert.equal(restored.business.rechargeRecords.some(
+    (record) => record.referenceOrderId === created.order.id,
+  ), false);
+});
 
 test("client state starts at home without a duplicate balance", () => {
   const client = createTelegramClientState();

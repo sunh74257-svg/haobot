@@ -274,8 +274,10 @@ function isRechargeSettings(settings) {
     settings.network === "USDT-TRC20" &&
     isNonEmptyString(settings.receivingAddress) &&
     Number.isInteger(settings.minBaseAmount) &&
+    hasCentPrecision(settings.minBaseAmount) &&
     settings.minBaseAmount > 0 &&
     Number.isInteger(settings.maxBaseAmount) &&
+    hasCentPrecision(settings.maxBaseAmount) &&
     settings.maxBaseAmount >= settings.minBaseAmount &&
     Number.isInteger(settings.expiryMinutes) &&
     settings.expiryMinutes > 0 &&
@@ -312,7 +314,7 @@ function isRechargeOrderRow(row) {
     row.payableAmount ===
       Math.round((row.baseAmount + row.decimalSuffix) * 100) / 100 &&
     (row.receivedAmount === null || (
-      hasCentPrecision(row.receivedAmount) && row.receivedAmount > 0
+      isFiniteNumber(row.receivedAmount) && row.receivedAmount > 0
     )) &&
     [
       "PENDING",
@@ -402,7 +404,7 @@ function isRechargeOrderStatusMatrixValid(row) {
   if (row.status === "REVIEW") {
     const hasNoDetection = hasEmptyDetectionFields(row);
     const hasCompleteDetection =
-      hasCentPrecision(row.receivedAmount) &&
+      isFiniteNumber(row.receivedAmount) &&
       row.receivedAmount > 0 &&
       isNormalizedTxHash(row.txHash) &&
       isTimestamp(row.detectedAt);
