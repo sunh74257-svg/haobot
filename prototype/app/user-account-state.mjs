@@ -3,6 +3,15 @@ export const RECHARGE_EFFECTS_REVIEW_KIND =
   "RECHARGE_EFFECTS_INCONSISTENT";
 
 const ACTIVE_RENTAL_STATUSES = new Set(["ACTIVE", "QUOTA_USED"]);
+const CONSUMPTION_CATEGORIES = new Set([
+  "NUMBER_RENTAL",
+  "RENTAL_RENEWAL",
+  "PACKAGE_UPGRADE",
+  "OTHER_CONSUMPTION",
+]);
+
+const toCents = (amount) => Math.round(amount * 100);
+const fromCents = (cents) => cents / 100;
 
 function newestFirst(a, b) {
   return (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
@@ -142,19 +151,28 @@ function requireUser(state, userId) {
   return user;
 }
 
+function normalizeCentAmount(amount) {
+  const amountCents = toCents(amount);
+  const normalizedAmount = fromCents(amountCents);
+  if (!Number.isSafeInteger(amountCents) || normalizedAmount !== amount) {
+    throw new Error("金额最多保留两位小数");
+  }
+  return normalizedAmount;
+}
+
 function requirePositiveAmount(amount) {
   const numericAmount = Number(amount);
   if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
     throw new Error("金额必须大于0");
   }
-  return numericAmount;
+  return normalizeCentAmount(numericAmount);
 }
 
 function requireNonNegativeAmount(amount) {
   if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
     throw new Error("金额不能小于0");
   }
-  return amount;
+  return normalizeCentAmount(amount);
 }
 
 function requireActiveUser(user) {
@@ -171,15 +189,21 @@ function appendTransaction(state, user, transaction) {
       0,
       ...state.accountTransactions.map((item) => Number(item.id) || 0),
     ) + 1;
-  const beforeBalance = user.balance;
-  const afterBalance = beforeBalance + transaction.amount;
-  if (afterBalance < 0) throw new Error("余额不足");
+  const beforeBalanceCents = toCents(user.balance);
+  const amountCents = toCents(transaction.amount);
+  const afterBalanceCents = beforeBalanceCents + amountCents;
+  if (afterBalanceCents < 0) throw new Error("余额不足");
+  const beforeBalance = fromCents(beforeBalanceCents);
+  const amount = fromCents(amountCents);
+  const afterBalance = fromCents(afterBalanceCents);
   user.balance = afterBalance;
   state.accountTransactions.push({
     id,
     userId: user.userId,
     type: transaction.type,
-    amount: transaction.amount,
+    usageCategory: transaction.usageCategory,
+    referenceType: transaction.referenceType,
+    amount,
     beforeBalance,
     afterBalance,
     reason: transaction.reason,
@@ -192,20 +216,22 @@ function appendTransaction(state, user, transaction) {
 function isUserLedgerConsistent(state, userId) {
   const user = getUserById(state, userId);
   if (!user) return false;
-  let balance = 0;
+  let balanceCents = 0;
   for (const transaction of state.accountTransactions.filter(
     (item) => item.userId === userId,
   )) {
+    const beforeBalanceCents = toCents(transaction.beforeBalance);
+    const amountCents = toCents(transaction.amount);
+    const afterBalanceCents = toCents(transaction.afterBalance);
     if (
-      transaction.beforeBalance !== balance ||
-      transaction.afterBalance !==
-        transaction.beforeBalance + transaction.amount
+      beforeBalanceCents !== balanceCents ||
+      afterBalanceCents !== beforeBalanceCents + amountCents
     ) {
       return false;
     }
-    balance = transaction.afterBalance;
+    balanceCents = afterBalanceCents;
   }
-  return user.balance === balance;
+  return toCents(user.balance) === balanceCents;
 }
 
 function rechargeEffectsError(message = "充值记录副作用不一致") {
@@ -236,6 +262,9 @@ export function adjustUserBalance(state, userId, input) {
   const signedAmount = input.direction === "CREDIT" ? amount : -amount;
   appendTransaction(next, user, {
     type: `ADMIN_${input.direction}`,
+    usageCategory:
+      input.direction === "CREDIT" ? "ADMIN_CREDIT" : "ADMIN_DEBIT",
+    referenceType: "ADMIN_OPERATION",
     amount: signedAmount,
     reason,
     operator,
@@ -322,6 +351,8 @@ export function rechargeUserBalance(state, userId, input) {
   next.rechargeRecords.push(record);
   appendTransaction(next, user, {
     type: "RECHARGE",
+    usageCategory: "RECHARGE",
+    referenceType: "RECHARGE_ORDER",
     amount,
     reason: input.method === "MOCK" ? "模拟充值" : "TRC20充值",
     operator: "Telegram Bot",
@@ -333,6 +364,9 @@ export function rechargeUserBalance(state, userId, input) {
 
 export function chargeUserBalance(state, userId, input) {
   const amount = requireNonNegativeAmount(input.amount);
+  if (!CONSUMPTION_CATEGORIES.has(input.usageCategory)) {
+    throw new Error("资金类型无效");
+  }
   const referenceNo = (input.referenceNo ?? "").trim();
   if (!referenceNo) throw new Error("支付单号不能为空");
 
@@ -341,6 +375,8 @@ export function chargeUserBalance(state, userId, input) {
   requireActiveUser(user);
   appendTransaction(next, user, {
     type: "BALANCE_PAYMENT",
+    usageCategory: input.usageCategory,
+    referenceType: input.referenceType ?? "RENTAL_ORDER",
     amount: amount === 0 ? 0 : -amount,
     reason: "余额支付",
     operator: "Telegram Bot",

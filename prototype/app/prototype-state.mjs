@@ -110,6 +110,8 @@ export function createPrototypeState() {
     id: 1,
     userId: successfulRechargeOrder.userId,
     type: "RECHARGE",
+    usageCategory: "RECHARGE",
+    referenceType: "RECHARGE_ORDER",
     amount: successfulRechargeOrder.receivedAmount,
     beforeBalance: 0,
     afterBalance: successfulRechargeOrder.receivedAmount,

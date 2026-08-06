@@ -1371,6 +1371,14 @@ test("balance payment deducts shared balance, records it, and activates the rent
     35.01,
   );
   assert.equal(result.business.accountTransactions.at(-1).type, "BALANCE_PAYMENT");
+  assert.equal(
+    result.business.accountTransactions.at(-1).usageCategory,
+    "NUMBER_RENTAL",
+  );
+  assert.equal(
+    result.business.accountTransactions.at(-1).referenceType,
+    "RENTAL_ORDER",
+  );
   assert.equal(result.business.accountTransactions.at(-1).amount, -65);
   assert.equal(
     result.business.accountTransactions.at(-1).referenceNo,
@@ -1602,6 +1610,14 @@ test("paid renewal extends from the original end date and adds limited quota", (
     30 * 86_400_000,
   );
   assert.equal(renewed.totalUsageCount, originalQuota + 2);
+  assert.equal(
+    paid.business.accountTransactions.at(-1).usageCategory,
+    "RENTAL_RENEWAL",
+  );
+  assert.equal(
+    paid.business.accountTransactions.at(-1).referenceType,
+    "RENTAL_ORDER",
+  );
 });
 
 test("paid upgrade changes a limited rental to unlimited", () => {
@@ -1628,6 +1644,14 @@ test("paid upgrade changes a limited rental to unlimited", () => {
   assert.equal(upgraded.packageMode, "UNLIMITED");
   assert.equal(upgraded.totalUsageCount, null);
   assert.equal(upgraded.rentalStatus, "ACTIVE");
+  assert.equal(
+    paid.business.accountTransactions.at(-1).usageCategory,
+    "PACKAGE_UPGRADE",
+  );
+  assert.equal(
+    paid.business.accountTransactions.at(-1).referenceType,
+    "RENTAL_ORDER",
+  );
 });
 
 test("creating a recharge order opens the exact-amount scene", () => {

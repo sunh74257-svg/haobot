@@ -125,6 +125,14 @@ test("admin adjustment updates balance and appends an immutable ledger row", () 
   assert.equal(getUserById(state, CLIENT_USER_ID).balance, 0);
   assert.equal(getUserById(result, CLIENT_USER_ID).balance, 25);
   assert.equal(result.accountTransactions.at(-1).type, "ADMIN_CREDIT");
+  assert.equal(
+    result.accountTransactions.at(-1).usageCategory,
+    "ADMIN_CREDIT",
+  );
+  assert.equal(
+    result.accountTransactions.at(-1).referenceType,
+    "ADMIN_OPERATION",
+  );
   assert.equal(result.accountTransactions.at(-1).amount, 25);
 });
 
@@ -147,7 +155,94 @@ test("admin debit decreases only the cloned balance", () => {
   assert.equal(getUserById(funded, CLIENT_USER_ID).balance, 25);
   assert.equal(getUserById(result, CLIENT_USER_ID).balance, 15);
   assert.equal(result.accountTransactions.at(-1).type, "ADMIN_DEBIT");
+  assert.equal(
+    result.accountTransactions.at(-1).usageCategory,
+    "ADMIN_DEBIT",
+  );
+  assert.equal(
+    result.accountTransactions.at(-1).referenceType,
+    "ADMIN_OPERATION",
+  );
   assert.equal(result.accountTransactions.at(-1).amount, -10);
+});
+
+test("admin adjustments accept cents, reject over-precision, and use cent arithmetic", () => {
+  const state = createPrototypeState();
+  const cents = adjustUserBalance(state, CLIENT_USER_ID, {
+    direction: "CREDIT",
+    amount: 10.01,
+    reason: "两位小数",
+    operator: "vast",
+    nowIso: "2026-07-30T09:00:00Z",
+  });
+  assert.equal(getUserById(cents, CLIENT_USER_ID).balance, 10.01);
+
+  const beforeInvalid = structuredClone(cents);
+  assert.throws(
+    () => adjustUserBalance(cents, CLIENT_USER_ID, {
+      direction: "CREDIT",
+      amount: 10.001,
+      reason: "三位小数",
+      operator: "vast",
+      nowIso: "2026-07-30T09:01:00Z",
+    }),
+    /金额最多保留两位小数/,
+  );
+  assert.throws(
+    () => adjustUserBalance(cents, CLIENT_USER_ID, {
+      direction: "CREDIT",
+      amount: 1e-18,
+      reason: "小于一分钱",
+      operator: "vast",
+      nowIso: "2026-07-30T09:01:30Z",
+    }),
+    /金额最多保留两位小数/,
+  );
+  assert.throws(
+    () => adjustUserBalance(cents, CLIENT_USER_ID, {
+      direction: "CREDIT",
+      amount: 10000000000000.002,
+      reason: "大额三位小数",
+      operator: "vast",
+      nowIso: "2026-07-30T09:01:45Z",
+    }),
+    /金额最多保留两位小数/,
+  );
+  assert.throws(
+    () => adjustUserBalance(cents, CLIENT_USER_ID, {
+      direction: "CREDIT",
+      amount: Number.MAX_SAFE_INTEGER,
+      reason: "超过安全分值",
+      operator: "vast",
+      nowIso: "2026-07-30T09:01:50Z",
+    }),
+    /金额最多保留两位小数/,
+  );
+  assert.deepEqual(cents, beforeInvalid);
+
+  let exact = adjustUserBalance(state, CLIENT_USER_ID, {
+    direction: "CREDIT",
+    amount: 0.1,
+    reason: "第一笔小数",
+    operator: "vast",
+    nowIso: "2026-07-30T09:02:00Z",
+  });
+  exact = adjustUserBalance(exact, CLIENT_USER_ID, {
+    direction: "CREDIT",
+    amount: 0.2,
+    reason: "第二笔小数",
+    operator: "vast",
+    nowIso: "2026-07-30T09:03:00Z",
+  });
+  assert.equal(getUserById(exact, CLIENT_USER_ID).balance, 0.3);
+  assert.deepEqual(
+    {
+      amount: exact.accountTransactions.at(-1).amount,
+      beforeBalance: exact.accountTransactions.at(-1).beforeBalance,
+      afterBalance: exact.accountTransactions.at(-1).afterBalance,
+    },
+    { amount: 0.2, beforeBalance: 0.1, afterBalance: 0.3 },
+  );
 });
 
 test("admin debit rejects a resulting negative balance without mutation", () => {
@@ -216,6 +311,11 @@ test("recharge creates a success record and matching income transaction", () => 
     { userId: CLIENT_USER_ID, amount: 100, method: "MOCK", status: "SUCCESS" },
   );
   assert.equal(result.accountTransactions.at(-1).type, "RECHARGE");
+  assert.equal(result.accountTransactions.at(-1).usageCategory, "RECHARGE");
+  assert.equal(
+    result.accountTransactions.at(-1).referenceType,
+    "RECHARGE_ORDER",
+  );
   assert.equal(result.accountTransactions.at(-1).amount, 100);
 });
 
@@ -362,6 +462,7 @@ test("balance payment decreases balance and creates a signed payment transaction
   const result = chargeUserBalance(funded, CLIENT_USER_ID, {
     amount: 65,
     referenceNo: "GYRENT202607300001",
+    usageCategory: "NUMBER_RENTAL",
     nowIso: "2026-07-30T09:05:00Z",
   });
 
@@ -370,6 +471,8 @@ test("balance payment decreases balance and creates a signed payment transaction
   assert.deepEqual(
     {
       type: result.accountTransactions.at(-1).type,
+      usageCategory: result.accountTransactions.at(-1).usageCategory,
+      referenceType: result.accountTransactions.at(-1).referenceType,
       amount: result.accountTransactions.at(-1).amount,
       beforeBalance: result.accountTransactions.at(-1).beforeBalance,
       afterBalance: result.accountTransactions.at(-1).afterBalance,
@@ -377,6 +480,8 @@ test("balance payment decreases balance and creates a signed payment transaction
     },
     {
       type: "BALANCE_PAYMENT",
+      usageCategory: "NUMBER_RENTAL",
+      referenceType: "RENTAL_ORDER",
       amount: -65,
       beforeBalance: 100,
       afterBalance: 35,
@@ -391,6 +496,7 @@ test("zero-value balance payment appends an unchanged ledger transaction", () =>
   const result = chargeUserBalance(state, CLIENT_USER_ID, {
     amount: 0,
     referenceNo: "GYRENT202607300000",
+    usageCategory: "OTHER_CONSUMPTION",
     nowIso: "2026-07-30T09:05:00Z",
   });
 
@@ -398,6 +504,8 @@ test("zero-value balance payment appends an unchanged ledger transaction", () =>
   assert.deepEqual(
     {
       type: result.accountTransactions.at(-1).type,
+      usageCategory: result.accountTransactions.at(-1).usageCategory,
+      referenceType: result.accountTransactions.at(-1).referenceType,
       amount: result.accountTransactions.at(-1).amount,
       beforeBalance: result.accountTransactions.at(-1).beforeBalance,
       afterBalance: result.accountTransactions.at(-1).afterBalance,
@@ -405,6 +513,8 @@ test("zero-value balance payment appends an unchanged ledger transaction", () =>
     },
     {
       type: "BALANCE_PAYMENT",
+      usageCategory: "OTHER_CONSUMPTION",
+      referenceType: "RENTAL_ORDER",
       amount: 0,
       beforeBalance: 0,
       afterBalance: 0,
@@ -433,12 +543,64 @@ test("balance payment rejects non-number values instead of coercing them to zero
       () => chargeUserBalance(createPrototypeState(), CLIENT_USER_ID, {
         amount,
         referenceNo: "GYRENT202607300099",
+        usageCategory: "NUMBER_RENTAL",
         nowIso: "2026-07-30T09:05:00Z",
       }),
       /金额不能小于0/,
       `should reject ${String(amount)}`,
     );
   }
+});
+
+test("balance payment accepts only explicit consumption categories", () => {
+  const allowedCategories = [
+    "NUMBER_RENTAL",
+    "RENTAL_RENEWAL",
+    "PACKAGE_UPGRADE",
+    "OTHER_CONSUMPTION",
+  ];
+  for (const usageCategory of allowedCategories) {
+    const result = chargeUserBalance(createPrototypeState(), CLIENT_USER_ID, {
+      amount: 0,
+      referenceNo: `GYRENT-${usageCategory}`,
+      usageCategory,
+      nowIso: "2026-07-30T09:05:00Z",
+    });
+    assert.equal(result.accountTransactions.at(-1).usageCategory, usageCategory);
+  }
+
+  for (const usageCategory of [undefined, "RECHARGE", "ADMIN_CREDIT"]) {
+    assert.throws(() => chargeUserBalance(
+      createPrototypeState(),
+      CLIENT_USER_ID,
+      {
+        amount: 0,
+        referenceNo: "GYRENT-INVALID-CATEGORY",
+        usageCategory,
+        nowIso: "2026-07-30T09:05:00Z",
+      },
+    ));
+  }
+});
+
+test("balance payment rejects over-precision without mutation", () => {
+  const funded = rechargeUserBalance(createPrototypeState(), CLIENT_USER_ID, {
+    amount: 10.01,
+    method: "MOCK",
+    nowIso: "2026-07-30T09:00:00Z",
+  });
+  const before = structuredClone(funded);
+
+  assert.throws(
+    () => chargeUserBalance(funded, CLIENT_USER_ID, {
+      amount: 1.001,
+      referenceNo: "GYRENT-OVER-PRECISION",
+      usageCategory: "NUMBER_RENTAL",
+      nowIso: "2026-07-30T09:05:00Z",
+    }),
+    /金额最多保留两位小数/,
+  );
+  assert.deepEqual(funded, before);
 });
 
 test("frozen users cannot recharge or pay by balance", () => {
@@ -460,7 +622,10 @@ test("frozen users cannot recharge or pay by balance", () => {
   );
   assert.throws(
     () => chargeUserBalance(frozen, CLIENT_USER_ID, {
-      amount: 10, referenceNo: "GYRENT202607300002", nowIso: frozen.now,
+      amount: 10,
+      referenceNo: "GYRENT202607300002",
+      usageCategory: "NUMBER_RENTAL",
+      nowIso: frozen.now,
     }),
     /账户已冻结/,
   );

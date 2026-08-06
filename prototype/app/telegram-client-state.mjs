@@ -1312,6 +1312,13 @@ export function completeClientPayment(
     business = chargeUserBalance(business, client.userId, {
       amount: order.payableAmount,
       referenceNo: order.orderNo,
+      usageCategory:
+        order.orderKind === "RENEWAL"
+          ? "RENTAL_RENEWAL"
+          : order.orderKind === "UPGRADE"
+            ? "PACKAGE_UPGRADE"
+            : "NUMBER_RENTAL",
+      referenceType: "RENTAL_ORDER",
       nowIso,
     });
     order = business.rentals.find((item) => item.id === orderId);
