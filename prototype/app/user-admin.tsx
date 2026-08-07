@@ -105,6 +105,17 @@ const money = formatMoney;
 
 const dateTime = (value?: string | null) => formatDateTime(value);
 
+const FUND_HIGHLIGHT_DURATION_MS = 2_400;
+
+function isWithinFundHighlightWindow(
+  transactionAt: string | null,
+  now: string,
+) {
+  if (!transactionAt) return false;
+  const age = Date.parse(now) - Date.parse(transactionAt);
+  return Number.isFinite(age) && age >= 0 && age < FUND_HIGHLIGHT_DURATION_MS;
+}
+
 const accountStatusLabel: Record<string, string> = {
   ACTIVE: "正常",
   FROZEN: "已冻结",
@@ -588,7 +599,7 @@ function UserDetailDrawer({
 }) {
   const summary = getUserBalanceUsage(state, detail.user.userId);
   const highlightLatestAdjustment =
-    summary.latestTransactionAt === state.now &&
+    isWithinFundHighlightWindow(summary.latestTransactionAt, state.now) &&
     ["ADMIN_CREDIT", "ADMIN_DEBIT"].includes(
       summary.latestTransaction?.usageCategory ?? "",
     ) &&

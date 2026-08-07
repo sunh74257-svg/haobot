@@ -150,7 +150,23 @@ function UserAdminHarness({
 }) {
   const [state, setState] = React.useState(initialState);
   capture(state);
-  return <UserAdminPage state={state} setState={setState} setToast={() => {}} nowIso={state.now} />;
+  return (
+    <>
+      <UserAdminPage state={state} setState={setState} setToast={() => {}} nowIso={state.now} />
+      <button onClick={() => setState((current) => ({
+        ...current,
+        now: new Date(Date.parse(current.now) + 1_000).toISOString(),
+      }))}>
+        推进时间1秒
+      </button>
+      <button onClick={() => setState((current) => ({
+        ...current,
+        now: new Date(Date.parse(current.now) + 2_000).toISOString(),
+      }))}>
+        推进时间2秒
+      </button>
+    </>
+  );
 }
 
 function UserRemovalHarness({
@@ -378,6 +394,20 @@ test("25.00U adjustment refreshes totals, appends a highlighted ADMIN_CREDIT row
     highlightTarget.findByType("tbody").findAllByType("tr")[0],
     ledgerRow,
     "the new adjustment row must be the short-highlight target",
+  );
+
+  await act(async () => findButtonByText(renderer.root, "推进时间1秒").props.onClick());
+  assert.equal(
+    renderer.root.findAllByProps({ className: "fund-row-highlight" }).length,
+    1,
+    "the highlight wrapper must remain while its 2.4s animation is running",
+  );
+
+  await act(async () => findButtonByText(renderer.root, "推进时间2秒").props.onClick());
+  assert.equal(
+    renderer.root.findAllByProps({ className: "fund-row-highlight" }).length,
+    0,
+    "the highlight wrapper must be removed after the animation window",
   );
 });
 
