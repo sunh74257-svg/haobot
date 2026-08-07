@@ -168,6 +168,60 @@ test("recharge chain values copy complete values with visible feedback", async (
   }
 });
 
+test("recharge status filter exposes each of the six visible states once", async () => {
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = renderRechargePanel(createPrototypeState());
+  });
+
+  const options = renderer.root
+    .findByProps({ "aria-label": "充值订单状态" })
+    .findAllByType("option")
+    .slice(1)
+    .map((option) => [option.props.value, textContent(option)]);
+  assert.deepEqual(options, [
+    ["PENDING", "待支付"],
+    ["CONFIRMING", "确认中"],
+    ["SUCCESS", "已到账"],
+    ["REVIEW", "人工复核"],
+    ["EXPIRED", "已过期"],
+    ["CANCELLED", "已取消"],
+  ]);
+});
+
+test("the single confirming filter includes detected and confirming backing states", async () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const detected = detectRechargeOrderWithSender(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    "0xdetected-filter-evidence",
+    "2026-07-30T08:26:00Z",
+    "TDetectedFilterSender0003",
+  );
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = renderRechargePanel(detected);
+  });
+  const status = renderer.root.findByProps({ "aria-label": "充值订单状态" });
+  await act(async () => status.props.onChange({ target: { value: "CONFIRMING" } }));
+  const query = renderer.root.findAllByType("button").find(
+    (button) => textContent(button).trim() === "查询",
+  );
+  assert.ok(query);
+  await act(async () => query.props.onClick());
+
+  const rendered = textContent(renderer.root);
+  assert.match(rendered, new RegExp(created.order.rechargeNo), "DETECTED row");
+  assert.match(rendered, /TFromConfirming0002/, "CONFIRMING row");
+  assert.doesNotMatch(textContent(renderer.root.findByType("tbody")), /待支付/);
+});
+
 function BackendHarness({
   initialState,
   capture,

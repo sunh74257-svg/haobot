@@ -71,6 +71,23 @@ const statusLabel: Record<string, string> = {
   CANCELLED: "已取消",
 };
 
+const statusFilterOptions = [
+  ["PENDING", "待支付"],
+  ["CONFIRMING", "确认中"],
+  ["SUCCESS", "已到账"],
+  ["REVIEW", "人工复核"],
+  ["EXPIRED", "已过期"],
+  ["CANCELLED", "已取消"],
+] as const;
+
+function matchesStatusFilter(orderStatus: string | null, filterStatus: string) {
+  if (!filterStatus) return true;
+  if (filterStatus === "CONFIRMING") {
+    return ["DETECTED", "CONFIRMING"].includes(orderStatus ?? "");
+  }
+  return orderStatus === filterStatus;
+}
+
 function CopyableChainValue({
   label,
   value,
@@ -124,7 +141,12 @@ export function RechargeOrdersPanel({
   const handledConfirmationToken = useRef<number | null>(null);
   const consumedFocusToken = useRef<string | null>(null);
   const metrics = getRechargeOrderMetrics(state, nowIso);
-  const filteredRows = filterRechargeOrders(state, filters) as RechargeOrder[];
+  const filteredRows = (filterRechargeOrders(state, {
+    ...filters,
+    status: "",
+  }) as RechargeOrder[]).filter(
+    (order) => matchesStatusFilter(order.status, filters.status),
+  );
   const pageData = paginateRows(filteredRows, page, pageSize) as {
     rows: RechargeOrder[];
     page: number;
@@ -215,7 +237,7 @@ export function RechargeOrdersPanel({
             onChange={(event) => setDraftStatus(event.target.value)}
           >
             <option value="">全部订单状态</option>
-            {Object.entries(statusLabel).map(([value, label]) => (
+            {statusFilterOptions.map(([value, label]) => (
               <option value={value} key={value}>{label}</option>
             ))}
           </select>
