@@ -143,6 +143,18 @@ test("decimal recharge prototype exposes the complete client and admin surface",
   }
 });
 
+test("recharge order styles keep chain evidence inside a local table scroller", async () => {
+  const css = await readFile(
+    new URL("../app/globals.css", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(css, /\.recharge-table-panel table\s*\{[^}]*min-width:\s*1520px/s);
+  assert.match(css, /\.chain-value-button\s*\{[^}]*text-overflow:\s*ellipsis/s);
+  assert.match(css, /\.table-wrap\s*\{[^}]*overflow-x:\s*auto/s);
+  assert.doesNotMatch(css, /\.recharge-table-panel\s*\{[^}]*overflow-x:\s*auto/s);
+});
+
 test("telegram client provides android chat chrome and custom keyboard", async () => {
   const clientSource = await readFile(
     new URL("../app/telegram-client.tsx", import.meta.url),

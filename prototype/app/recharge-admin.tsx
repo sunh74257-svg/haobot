@@ -63,13 +63,39 @@ const money = (value: number | null) =>
 
 const statusLabel: Record<string, string> = {
   PENDING: "待支付",
-  DETECTED: "已检测",
+  DETECTED: "确认中",
   CONFIRMING: "确认中",
   SUCCESS: "已到账",
+  REVIEW: "人工复核",
   EXPIRED: "已过期",
   CANCELLED: "已取消",
-  REVIEW: "人工复核",
 };
+
+function CopyableChainValue({
+  label,
+  value,
+  onCopied,
+}: {
+  label: string;
+  value: string | null;
+  onCopied: (message: string) => void;
+}) {
+  if (!value) return <span>—</span>;
+  return (
+    <button
+      type="button"
+      className="chain-value-button"
+      title={value}
+      aria-label={`复制${label}：${value}`}
+      onClick={async () => {
+        await globalThis.navigator?.clipboard?.writeText(value);
+        onCopied(`${label}已复制`);
+      }}
+    >
+      {value}
+    </button>
+  );
+}
 
 export function RechargeOrdersPanel({
   state,
@@ -164,7 +190,7 @@ export function RechargeOrdersPanel({
 
   return (
     <>
-      <section className="user-metrics-grid">
+      <section className="user-metrics-grid recharge-metrics">
         {cards.map(([label, value, Icon, tone]) => (
           <article className="user-metric-card" key={label}>
             <div className={`metric-icon ${tone}`}><Icon size={21} /></div>
@@ -173,7 +199,7 @@ export function RechargeOrdersPanel({
         ))}
       </section>
       <section className="panel filter-panel">
-        <div className="user-filter">
+        <div className="user-filter recharge-filter">
           <div className="input-with-icon">
             <Search size={15} />
             <input
@@ -232,53 +258,57 @@ export function RechargeOrdersPanel({
         <div className="table-wrap">
           <table>
             <thead><tr>
-              <th>充值订单号</th><th>用户名 / UID</th><th>基础金额</th><th>唯一尾数</th>
-              <th>应付金额</th><th>实收金额</th><th>状态</th><th>交易哈希</th><th>创建时间 / 过期时间</th>
+              <th>充值订单号</th><th>创建时间</th><th>过期时间</th><th>用户名 / UID</th>
+              <th>From 地址</th><th>基础金额</th><th>应付金额</th><th>实收金额</th><th>状态</th><th>交易哈希</th>
               <th className="sticky-action">操作</th>
             </tr></thead>
             <tbody>
-              {pageData.rows.map((order) => (
-                <tr key={order.id}>
-                  <td className="business-no">{order.rechargeNo}</td>
-                  <td>{order.userName}<br /><small>{order.userId}</small></td>
-                  <td>{money(order.baseAmount)}</td>
-                  <td>+{order.decimalSuffix.toFixed(2)}</td>
-                  <td className="money-cell">{money(order.payableAmount)}</td>
-                  <td>{money(order.receivedAmount)}</td>
-                  <td><span className={`account-state-chip recharge-${order.status.toLowerCase()}`}><i />{statusLabel[order.status] ?? order.status}</span></td>
-                  <td className="business-no">{order.txHash ?? "—"}</td>
-                  <td>{formatDateTime(order.createdAt)}<br /><small>{formatDateTime(order.expiresAt)}</small></td>
-                  <td className="sticky-action">
-                    <div className="user-row-actions recharge-row-actions">
-                      <button onClick={() => setSelectedOrderId(order.id)}>查看详情</button>
-                      <button
-                        disabled={!['DETECTED', 'CONFIRMING'].includes(order.status)}
-                        onClick={() => {
-                          setActionError("");
-                          const preview = getConfirmationResult(state, order.id, nowIso);
-                          if (preview.error) {
-                            setActionError(preview.error);
-                            return;
-                          }
-                          nextConfirmationToken.current += 1;
-                          setConfirmationRequest({
-                            token: nextConfirmationToken.current,
-                            orderId: order.id,
-                          });
-                        }}
-                      >确认到账</button>
-                      <button
-                        disabled={['SUCCESS', 'CANCELLED'].includes(order.status)}
-                        onClick={() => {
-                          setReviewOrderId(order.id);
-                          setReviewReason("");
-                          setReviewError("");
-                        }}
-                      >标记异常</button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {pageData.rows.map((order) => {
+                const orderStatus = order.status ?? "";
+                return (
+                  <tr key={order.id}>
+                    <td className="business-no">{order.rechargeNo}</td>
+                    <td>{formatDateTime(order.createdAt)}</td>
+                    <td>{formatDateTime(order.expiresAt)}</td>
+                    <td>{order.userName}<br /><small>{order.userId}</small></td>
+                    <td><CopyableChainValue label="用户转出地址" value={order.fromAddress} onCopied={setToast} /></td>
+                    <td>{money(order.baseAmount)}</td>
+                    <td className="money-cell">{money(order.payableAmount)}</td>
+                    <td>{money(order.receivedAmount)}</td>
+                    <td><span className={`account-state-chip recharge-${orderStatus.toLowerCase()}`}><i />{statusLabel[orderStatus] ?? orderStatus}</span></td>
+                    <td><CopyableChainValue label="交易哈希" value={order.txHash} onCopied={setToast} /></td>
+                    <td className="sticky-action">
+                      <div className="user-row-actions recharge-row-actions">
+                        <button onClick={() => setSelectedOrderId(order.id)}>查看详情</button>
+                        <button
+                          disabled={!['DETECTED', 'CONFIRMING'].includes(orderStatus)}
+                          onClick={() => {
+                            setActionError("");
+                            const preview = getConfirmationResult(state, order.id, nowIso);
+                            if (preview.error) {
+                              setActionError(preview.error);
+                              return;
+                            }
+                            nextConfirmationToken.current += 1;
+                            setConfirmationRequest({
+                              token: nextConfirmationToken.current,
+                              orderId: order.id,
+                            });
+                          }}
+                        >确认到账</button>
+                        <button
+                          disabled={['SUCCESS', 'CANCELLED'].includes(orderStatus)}
+                          onClick={() => {
+                            setReviewOrderId(order.id);
+                            setReviewReason("");
+                            setReviewError("");
+                          }}
+                        >标记异常</button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -373,8 +403,9 @@ function RechargeOrderDrawer({
             <DetailItem label="应付金额" value={money(order.payableAmount)} />
             <DetailItem label="实收金额" value={money(order.receivedAmount)} />
             <DetailItem label="网络" value={order.network} />
+            <DetailItem label="用户转出地址" value={order.fromAddress ?? "—"} />
             <DetailItem label="统一收款地址" value={order.address} />
-            <DetailItem label="订单状态" value={statusLabel[order.status] ?? order.status} />
+            <DetailItem label="订单状态" value={statusLabel[order.status ?? ""] ?? order.status ?? "—"} />
             <DetailItem label="交易哈希" value={order.txHash ?? "—"} />
             <DetailItem label="到账确认数" value={String(order.confirmations)} />
             <DetailItem label="入账结果" value={order.status === "SUCCESS" ? "已计入用户唯一余额" : "尚未入账"} />

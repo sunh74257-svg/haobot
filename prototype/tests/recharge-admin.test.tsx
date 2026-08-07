@@ -26,6 +26,148 @@ function findButtonByText(root: TestRenderer.ReactTestInstance, label: string) {
   return button;
 }
 
+function renderRechargePanel(
+  state: ReturnType<typeof createPrototypeState>,
+  setToast: (message: string) => void = () => {},
+) {
+  return TestRenderer.create(
+    <RechargeOrdersPanel
+      state={state}
+      setState={() => {}}
+      setToast={setToast}
+      nowIso={state.now}
+    />,
+  );
+}
+
+const detectRechargeOrderWithSender = detectRechargeOrder as unknown as (
+  state: ReturnType<typeof createPrototypeState>,
+  orderId: string | number,
+  receivedAmount: number,
+  txHash: string,
+  nowIso: string,
+  fromAddress: string,
+) => ReturnType<typeof createPrototypeState>;
+
+test("recharge table presents exact columns, simple statuses, and sender evidence", async () => {
+  const fixtureState = createPrototypeState();
+  let fixtureRenderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    fixtureRenderer = renderRechargePanel(fixtureState);
+  });
+
+  assert.deepEqual(
+    fixtureRenderer.root.findAllByType("th").map(textContent),
+    [
+      "充值订单号", "创建时间", "过期时间", "用户名 / UID", "From 地址",
+      "基础金额", "应付金额", "实收金额", "状态", "交易哈希", "操作",
+    ],
+  );
+  const fixtureText = textContent(fixtureRenderer.root);
+  for (const label of ["待支付", "确认中", "已到账", "人工复核", "已过期", "已取消"]) {
+    assert.match(fixtureText, new RegExp(label), label);
+  }
+
+  const pendingRow = fixtureRenderer.root.findAllByType("tr").find(
+    (row) => textContent(row).includes("待支付"),
+  );
+  assert.ok(pendingRow);
+  assert.equal(textContent(pendingRow.findAllByType("td")[4]), "—");
+
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const fromAddress = "TUserFullSenderAddress88800001";
+  const detected = detectRechargeOrderWithSender(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    "0xdetected-table-evidence",
+    "2026-07-30T08:26:00Z",
+    fromAddress,
+  );
+  let detectedRenderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    detectedRenderer = renderRechargePanel(detected);
+  });
+  const detectedRow = detectedRenderer.root.findAllByType("tr").find(
+    (row) => textContent(row).includes(created.order.rechargeNo),
+  );
+  assert.ok(detectedRow);
+  assert.match(textContent(detectedRow), /确认中/);
+  const confirmingRow = detectedRenderer.root.findAllByType("tr").find(
+    (row) => textContent(row).includes("TFromConfirming0002"),
+  );
+  assert.ok(confirmingRow);
+  assert.match(textContent(confirmingRow), /确认中/);
+  const senderButton = detectedRow.findByProps({
+    "aria-label": `复制用户转出地址：${fromAddress}`,
+  });
+  assert.equal(senderButton.props.title, fromAddress);
+  assert.equal(textContent(senderButton), fromAddress);
+
+  await act(async () => findButtonByText(detectedRenderer.root, "查看详情").props.onClick());
+  const drawer = detectedRenderer.root.findByType("aside");
+  assert.match(textContent(drawer), /用户转出地址/);
+  assert.match(textContent(drawer), /统一收款地址/);
+});
+
+test("recharge chain values copy complete values with visible feedback", async () => {
+  const created = createRechargeOrder(
+    createPrototypeState(),
+    CLIENT_USER_ID,
+    100,
+    "2026-07-30T08:25:40Z",
+  );
+  const fromAddress = "TUserCopySenderAddress88800002";
+  const txHash = "0xcopy-complete-transaction-hash-0002";
+  const detected = detectRechargeOrderWithSender(
+    created.state,
+    created.order.id,
+    created.order.payableAmount,
+    txHash,
+    "2026-07-30T08:26:00Z",
+    fromAddress,
+  );
+  const copied: string[] = [];
+  const toasts: string[] = [];
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis.navigator,
+    "clipboard",
+  );
+  Object.defineProperty(globalThis.navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (value: string) => { copied.push(value); } },
+  });
+
+  try {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = renderRechargePanel(detected, (message) => toasts.push(message));
+    });
+    await act(async () => renderer.root.findByProps({
+      "aria-label": `复制用户转出地址：${fromAddress}`,
+    }).props.onClick());
+    assert.deepEqual(copied, [fromAddress]);
+    assert.deepEqual(toasts, ["用户转出地址已复制"]);
+
+    await act(async () => renderer.root.findByProps({
+      "aria-label": `复制交易哈希：${txHash}`,
+    }).props.onClick());
+    assert.deepEqual(copied, [fromAddress, txHash]);
+    assert.deepEqual(toasts, ["用户转出地址已复制", "交易哈希已复制"]);
+  } finally {
+    if (clipboardDescriptor) {
+      Object.defineProperty(globalThis.navigator, "clipboard", clipboardDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis.navigator, "clipboard");
+    }
+  }
+});
+
 function BackendHarness({
   initialState,
   capture,
@@ -380,7 +522,7 @@ test("admin filters orders by username and date and opens the matching user deta
   await act(async () => query.props.onClick());
 
   const rendered = textContent(renderer.root);
-  for (const value of ["vast_0427", "TG82075421", "交易哈希", "创建时间 / 过期时间", "0xmock-recharge-history-20001"]) {
+  for (const value of ["vast_0427", "TG82075421", "交易哈希", "创建时间", "过期时间", "0xmock-recharge-history-20001"]) {
     assert.match(rendered, new RegExp(value.replace("/", "\\/")));
   }
   await act(async () => findButtonByText(renderer.root, "查看详情").props.onClick());
