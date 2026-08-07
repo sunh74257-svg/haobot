@@ -386,8 +386,6 @@ function GlobalFundLedgerFilters({
         <option value="OTHER_CONSUMPTION">其他消费</option>
         <option value="ADMIN_CREDIT">后台加款</option>
         <option value="ADMIN_DEBIT">后台扣款</option>
-        <option value="CONSUMPTION">全部消费</option>
-        <option value="ADMIN">全部后台调整</option>
       </select>
       <input
         aria-label="关联业务单号"

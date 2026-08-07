@@ -155,6 +155,34 @@ test("recharge order styles keep chain evidence inside a local table scroller", 
   assert.doesNotMatch(css, /\.recharge-table-panel\s*\{[^}]*overflow-x:\s*auto/s);
 });
 
+test("global fund filters use a scoped one-row desktop grid", async () => {
+  const css = await readFile(
+    new URL("../app/globals.css", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(
+    css,
+    /\.global-fund-ledger-filter\s*\{[^}]*grid-template-columns:\s*minmax\([^;]+\)\s+\d+px\s+\d+px\s+minmax\([^;]+\)\s+minmax\([^;]+\)\s+auto\s+auto;/s,
+  );
+});
+
+test("global fund filters use four scoped columns at 1200px", async () => {
+  const css = await readFile(
+    new URL("../app/globals.css", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*1200px\)\s*\{\s*\.fund-ledger-filter\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);[^}]*\}\s*\.global-fund-ledger-filter\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);[^}]*\}\s*\}/s,
+  );
+  assert.match(
+    css,
+    /\.fund-ledger-filter\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/s,
+  );
+});
+
 test("telegram client provides android chat chrome and custom keyboard", async () => {
   const clientSource = await readFile(
     new URL("../app/telegram-client.tsx", import.meta.url),

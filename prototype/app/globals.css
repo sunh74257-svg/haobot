@@ -261,6 +261,7 @@ input:focus, select:focus, textarea:focus { border-color: #73aaf1; box-shadow: 0
 .fund-ledger-filter input, .fund-ledger-filter select { width: 100%; height: 34px; padding: 0 10px; border: 1px solid #dfe5ec; border-radius: 5px; background: #fff; color: #566371; font-size: 12px; }
 .fund-ledger-filter > button { width: 100%; }
 .fund-ledger-filter .user-dialog-error { grid-column: 1 / -1; margin-top: 0; }
+.global-fund-ledger-filter { grid-template-columns: minmax(140px, 1.2fr) 132px 132px minmax(132px, .8fr) minmax(160px, 1.3fr) auto auto; }
 .fund-ledger-table-wrap { overflow-x: auto; border: 1px solid #e7ebef; border-radius: 6px; }
 .fund-ledger-table { width: 100%; min-width: 1040px; border-collapse: collapse; }
 .fund-ledger-table th, .fund-ledger-table td { padding: 11px 12px; border-bottom: 1px solid #edf0f3; text-align: left; vertical-align: middle; font-size: 11px; }
@@ -282,6 +283,7 @@ input:focus, select:focus, textarea:focus { border-color: #73aaf1; box-shadow: 0
 
 @media (max-width: 1200px) {
   .fund-ledger-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .global-fund-ledger-filter { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 1450px) { .user-metrics-grid { grid-template-columns: repeat(2, 1fr); } }
 

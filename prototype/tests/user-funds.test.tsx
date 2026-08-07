@@ -666,6 +666,22 @@ test("global fund ledger renders exact columns and combines user and category fi
       "操作人",
     ],
   );
+  assert.deepEqual(
+    renderer.root
+      .findByProps({ "aria-label": "全局资金类型" })
+      .findAllByType("option")
+      .map((option) => option.props.value),
+    [
+      "ALL",
+      "RECHARGE",
+      "NUMBER_RENTAL",
+      "RENTAL_RENEWAL",
+      "PACKAGE_UPGRADE",
+      "OTHER_CONSUMPTION",
+      "ADMIN_CREDIT",
+      "ADMIN_DEBIT",
+    ],
+  );
   await fillInput(renderer.root, "资金用户关键词", "vast_0427");
   await changeSelect(renderer.root, "全局资金类型", "RECHARGE");
   await clickButton(renderer.root, "查询");
