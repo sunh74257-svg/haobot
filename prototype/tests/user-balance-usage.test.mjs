@@ -5,6 +5,7 @@ import { createPrototypeState } from "../app/prototype-state.mjs";
 import {
   FUND_CATEGORIES,
   REFERENCE_TYPES,
+  filterAllUserFundTransactions,
   filterUserFundTransactions,
   getUserBalanceUsage,
   getUserBalanceUsageRows,
@@ -303,6 +304,63 @@ test("combines category date and reference filters newest-first", () => {
   assert.ok(rows.every((row) => row.usageCategory === "RECHARGE"));
   assert.ok(rows.every((row) => row.userId === CLIENT_USER_ID));
   assert.deepEqual(rows, [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+});
+
+test("global fund rows combine user category date and reference filters", () => {
+  const state = createPrototypeState();
+  const rows = filterAllUserFundTransactions(state, {
+    userKeyword: "vast_0427",
+    categories: ["RECHARGE"],
+    fromIso: "2026-07-29T00:00:00.000Z",
+    toIso: "2026-07-29T23:59:59.999Z",
+    referenceKeyword: "GYRECH",
+  });
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].userName, "vast_0427");
+  assert.equal(rows[0].userId, "TG82075421");
+});
+
+test("global fund rows filter by UID and sort by absolute UTC time", () => {
+  const state = createPrototypeState();
+  const target = state.users.find((user) => user.userId !== "TG82075421");
+  assert.ok(target);
+  state.accountTransactions.push(
+    {
+      id: 9_901,
+      userId: target.userId,
+      type: "ADMIN_CREDIT",
+      usageCategory: FUND_CATEGORIES.ADMIN_CREDIT,
+      referenceType: REFERENCE_TYPES.ADMIN_OPERATION,
+      amount: 1,
+      beforeBalance: 0,
+      afterBalance: 1,
+      reason: "较早全局账变",
+      operator: "vast",
+      referenceNo: null,
+      createdAt: "2026-08-01T10:00:00+08:00",
+    },
+    {
+      id: 9_902,
+      userId: target.userId,
+      type: "ADMIN_CREDIT",
+      usageCategory: FUND_CATEGORIES.ADMIN_CREDIT,
+      referenceType: REFERENCE_TYPES.ADMIN_OPERATION,
+      amount: 1,
+      beforeBalance: 1,
+      afterBalance: 2,
+      reason: "较晚全局账变",
+      operator: "vast",
+      referenceNo: null,
+      createdAt: "2026-08-01T03:00:00Z",
+    },
+  );
+
+  const rows = filterAllUserFundTransactions(state, {
+    userKeyword: target.userId.toLocaleLowerCase(),
+  });
+  assert.deepEqual(rows.map((row) => row.id), [9_902, 9_901]);
+  assert.ok(rows.every((row) => row.userName === target.userName));
 });
 
 test("normalizes cloned rows and resolves exact business references", () => {

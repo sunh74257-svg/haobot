@@ -210,6 +210,25 @@ export function filterUserFundTransactions(state, userId, filters = {}) {
     .sort(newestFirst);
 }
 
+export function filterAllUserFundTransactions(state, filters = {}) {
+  const keyword = (filters.userKeyword ?? "").trim().toLocaleLowerCase();
+  return state.users
+    .flatMap((user) =>
+      filterUserFundTransactions(state, user.userId, filters).map((row) => ({
+        ...row,
+        userName: user.userName,
+        userId: user.userId,
+      })),
+    )
+    .filter(
+      (row) =>
+        !keyword ||
+        row.userName.toLocaleLowerCase().includes(keyword) ||
+        row.userId.toLocaleLowerCase().includes(keyword),
+    )
+    .sort(newestFirst);
+}
+
 export function getUserBalanceUsageRows(state, filters = {}) {
   const keyword = (filters.keyword ?? "").trim().toLocaleLowerCase();
   return state.users

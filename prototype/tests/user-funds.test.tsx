@@ -9,6 +9,7 @@ import {
   rechargeUserBalance,
 } from "../app/user-account-state.mjs";
 import {
+  GlobalUserFundLedger,
   UserBalanceSummary,
   UserFundLedger,
   type FundPreset,
@@ -111,6 +112,26 @@ async function renderLedger(
         state={state}
         userId={userId}
         initialPreset={options.initialPreset ?? "ALL"}
+        onOpenRechargeOrder={options.onOpenRechargeOrder ?? (() => {})}
+        onOpenRental={options.onOpenRental ?? (() => {})}
+      />,
+    );
+  });
+  return renderer;
+}
+
+async function renderGlobalLedger(
+  state: BusinessState,
+  options: {
+    onOpenRechargeOrder?: (referenceNo: string) => void;
+    onOpenRental?: (referenceNo: string) => void;
+  } = {},
+) {
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <GlobalUserFundLedger
+        state={state}
         onOpenRechargeOrder={options.onOpenRechargeOrder ?? (() => {})}
         onOpenRental={options.onOpenRental ?? (() => {})}
       />,
@@ -258,6 +279,28 @@ function createPaginationFixture(total = 25) {
     createdAt: `2026-08-${String(index + 1).padStart(2, "0")}T08:00:00Z`,
   })));
   return { state, userId: user.userId };
+}
+
+function createGlobalPaginationFixture(total = 25) {
+  const state = createPrototypeState();
+  const transactions = fundTransactions(state);
+  transactions.splice(0);
+  const user = state.users[0];
+  transactions.push(...Array.from({ length: total }, (_, index) => ({
+    id: 40_000 + index,
+    userId: user.userId,
+    type: "ADMIN_CREDIT",
+    usageCategory: "ADMIN_CREDIT",
+    referenceType: "ADMIN_OPERATION",
+    amount: 1,
+    beforeBalance: index,
+    afterBalance: index + 1,
+    reason: `全局分页-${String(index + 1).padStart(2, "0")}`,
+    operator: "测试操作人",
+    referenceNo: null,
+    createdAt: `2026-08-${String(index + 1).padStart(2, "0")}T08:00:00Z`,
+  })));
+  return state;
 }
 
 test("fund summary renders six values and an explicit reconciliation result", async () => {
@@ -600,4 +643,128 @@ test("fund ledger opens exact rental references and disables missing references"
     "关联业务已失效",
   );
   assert.equal(missingRow.findAllByType("button").length, 0);
+});
+
+test("global fund ledger renders exact columns and combines user and category filters", async () => {
+  const fixture = createStateWithRechargeAndRentalFundRows();
+  const opened: Array<[string, string]> = [];
+  const renderer = await renderGlobalLedger(fixture.state, {
+    onOpenRechargeOrder: (referenceNo) => opened.push(["RECHARGE", referenceNo]),
+    onOpenRental: (referenceNo) => opened.push(["RENTAL", referenceNo]),
+  });
+
+  assert.deepEqual(
+    renderer.root.findAllByType("th").map(textContent),
+    [
+      "发生时间",
+      "用户名 / UID",
+      "资金类型",
+      "收支方向",
+      "变动金额",
+      "变动后余额",
+      "关联业务单号",
+      "操作人",
+    ],
+  );
+  await fillInput(renderer.root, "资金用户关键词", "vast_0427");
+  await changeSelect(renderer.root, "全局资金类型", "RECHARGE");
+  await clickButton(renderer.root, "查询");
+  assert.equal(ledgerRows(renderer.root).length, 1);
+  assert.match(
+    textContent(ledgerRows(renderer.root)[0]),
+    /vast_0427TG82075421/,
+  );
+  await clickButton(renderer.root, "查看关联业务");
+  assert.deepEqual(opened, [["RECHARGE", fixture.rechargeNo]]);
+
+  await changeSelect(renderer.root, "全局资金类型", "NUMBER_RENTAL");
+  await clickButton(renderer.root, "查询");
+  assert.equal(ledgerRows(renderer.root).length, 1);
+  assert.match(textContent(ledgerRows(renderer.root)[0]), /-65\.00 U/);
+  assert.doesNotMatch(textContent(ledgerRows(renderer.root)[0]), /→/);
+  await clickButton(renderer.root, "查看关联业务");
+  assert.deepEqual(opened, [
+    ["RECHARGE", fixture.rechargeNo],
+    ["RENTAL", fixture.rentalOrderNo],
+  ]);
+});
+
+test("global fund ledger validates dates resets filters and distinguishes empty states", async () => {
+  const fixture = createStateWithRechargeAndRentalFundRows();
+  const renderer = await renderGlobalLedger(fixture.state);
+
+  await fillInput(renderer.root, "资金用户关键词", "vast_0427");
+  await fillInput(renderer.root, "资金开始日期", "2026-08-01");
+  await fillInput(renderer.root, "资金结束日期", "2026-08-01");
+  await changeSelect(renderer.root, "全局资金类型", "NUMBER_RENTAL");
+  await clickButton(renderer.root, "查询");
+  assert.equal(ledgerRows(renderer.root).length, 1);
+  assert.match(textContent(renderer.root), new RegExp(fixture.rentalOrderNo));
+
+  await fillInput(renderer.root, "资金开始日期", "2026-08-02");
+  await clickButton(renderer.root, "查询");
+  assert.match(textContent(renderer.root), /结束日期不得早于开始日期/);
+  assert.match(textContent(renderer.root), new RegExp(fixture.rentalOrderNo));
+
+  await clickButton(renderer.root, "重置");
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "资金用户关键词" }).props.value,
+    "",
+  );
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "资金开始日期" }).props.value,
+    "",
+  );
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "资金结束日期" }).props.value,
+    "",
+  );
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "全局资金类型" }).props.value,
+    "ALL",
+  );
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "关联业务单号" }).props.value,
+    "",
+  );
+  assert.doesNotMatch(textContent(renderer.root), /结束日期不得早于开始日期/);
+
+  await fillInput(renderer.root, "资金用户关键词", "NO-SUCH-USER");
+  await clickButton(renderer.root, "查询");
+  assert.match(textContent(renderer.root), /没有符合当前条件的资金明细/);
+  assert.doesNotMatch(textContent(renderer.root), /暂无用户资金变动/);
+
+  const emptyState = createPrototypeState();
+  fundTransactions(emptyState).splice(0);
+  const emptyRenderer = await renderGlobalLedger(emptyState);
+  assert.match(textContent(emptyRenderer.root), /暂无用户资金变动/);
+  assert.doesNotMatch(
+    textContent(emptyRenderer.root),
+    /没有符合当前条件的资金明细/,
+  );
+});
+
+test("global fund ledger paginates locally at 10 or 20 rows", async () => {
+  const renderer = await renderGlobalLedger(createGlobalPaginationFixture());
+
+  assert.equal(ledgerRows(renderer.root).length, 10);
+  assert.match(textContent(renderer.root), /共 25 条/);
+  assert.deepEqual(
+    ledgerRows(renderer.root).map((row) => textContent(row.findAllByType("td")[5])),
+    Array.from({ length: 10 }, (_, index) => `${25 - index}.00 U`),
+  );
+
+  await changeSelect(renderer.root, "每页条数", "20");
+  assert.equal(ledgerRows(renderer.root).length, 20);
+  assert.equal(
+    renderer.root.findByProps({ "aria-label": "每页条数" }).props.value,
+    20,
+  );
+
+  await clickButton(renderer.root, "2");
+  assert.equal(ledgerRows(renderer.root).length, 5);
+  assert.deepEqual(
+    ledgerRows(renderer.root).map((row) => textContent(row.findAllByType("td")[5])),
+    ["5.00 U", "4.00 U", "3.00 U", "2.00 U", "1.00 U"],
+  );
 });
