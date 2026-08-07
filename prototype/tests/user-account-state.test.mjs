@@ -76,6 +76,48 @@ test("user detail and metrics derive related records and rentals", () => {
   assert.equal(metrics.totalUsers, state.users.length);
 });
 
+test("user-center money metrics aggregate in cents without float tails", () => {
+  const state = createPrototypeState();
+  state.users[0].balance = 0.1;
+  state.users[1].balance = 0.2;
+  state.rechargeRecords = [
+    {
+      id: 101,
+      userId: state.users[0].userId,
+      rechargeNo: "GYRECH-CENTS-01",
+      amount: 0.1,
+      method: "MOCK",
+      status: "SUCCESS",
+      createdAt: "2026-07-30T09:00:00Z",
+    },
+    {
+      id: 102,
+      userId: state.users[1].userId,
+      rechargeNo: "GYRECH-CENTS-02",
+      amount: 0.2,
+      method: "MOCK",
+      status: "SUCCESS",
+      createdAt: "2026-07-30T10:00:00Z",
+    },
+  ];
+
+  const metrics = getUserCenterMetrics(state, "2026-07-30T12:00:00Z");
+  assert.equal(metrics.totalBalance, 0.3);
+  assert.equal(metrics.todayRecharge, 0.3);
+});
+
+test("user-center money metrics reject aggregate cent overflow", () => {
+  const state = createPrototypeState();
+  const individuallySafeCents = Math.floor(Number.MAX_SAFE_INTEGER / 2) + 1;
+  state.users[0].balance = individuallySafeCents / 100;
+  state.users[1].balance = individuallySafeCents / 100;
+
+  assert.throws(
+    () => getUserCenterMetrics(state, state.now),
+    /金额超过安全范围/,
+  );
+});
+
 test("user selectors sort history newest-first and derive recharge totals", () => {
   const state = createPrototypeState();
   state.rechargeRecords.push(
@@ -603,6 +645,39 @@ test("balance payment accepts only explicit consumption categories", () => {
         nowIso: "2026-07-30T09:05:00Z",
       },
     ));
+  }
+});
+
+test("balance payment accepts only coherent consumption reference types", () => {
+  for (const referenceType of ["RENTAL_ORDER", "RENTAL", null]) {
+    const result = chargeUserBalance(
+      createPrototypeState(),
+      CLIENT_USER_ID,
+      {
+        amount: 0,
+        referenceNo: `GYREF-${String(referenceType)}`,
+        usageCategory: "OTHER_CONSUMPTION",
+        referenceType,
+        nowIso: "2026-07-30T09:05:00Z",
+      },
+    );
+    assert.equal(result.accountTransactions.at(-1).referenceType, referenceType);
+  }
+
+  for (const referenceType of ["RECHARGE_ORDER", "ADMIN_OPERATION", "INVALID"]) {
+    const state = createPrototypeState();
+    const before = structuredClone(state);
+    assert.throws(
+      () => chargeUserBalance(state, CLIENT_USER_ID, {
+        amount: 0,
+        referenceNo: "GYREF-INVALID",
+        usageCategory: "OTHER_CONSUMPTION",
+        referenceType,
+        nowIso: "2026-07-30T09:05:00Z",
+      }),
+      /关联业务类型无效/,
+    );
+    assert.deepEqual(state, before);
   }
 });
 

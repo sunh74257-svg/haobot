@@ -38,6 +38,13 @@ import {
   TELEGRAM_STATE_VERSION,
 } from "../app/telegram-client-state.mjs";
 
+function withoutFundClassification(transaction) {
+  const legacyTransaction = { ...transaction };
+  delete legacyTransaction.usageCategory;
+  delete legacyTransaction.referenceType;
+  return legacyTransaction;
+}
+
 function createActualBaseVersionThreePayload() {
   // This removes exactly the fields absent from commit 513f7a4's v3 serializer.
   const payload = JSON.parse(serializePrototype(
@@ -58,7 +65,7 @@ function createActualBaseVersionThreePayload() {
   }
   payload.business.accountTransactions =
     payload.business.accountTransactions.map(
-      ({ usageCategory, referenceType, ...row }) => row,
+      withoutFundClassification,
     );
   return payload;
 }
@@ -110,7 +117,7 @@ test("migrates an actual base-version v3 payload to v5 without losing state", ()
     rentals: restored.business.rentals,
     rechargeRecords: restored.business.rechargeRecords,
     accountTransactions: restored.business.accountTransactions.map(
-      ({ usageCategory, referenceType, ...row }) => row,
+      withoutFundClassification,
     ),
     assetPurchaseRecords: restored.business.assetPurchaseRecords,
   }, legacyCollections);
@@ -213,7 +220,7 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
   client.activeRentalId = rental.id;
   client.activeRechargeOrderId = business.rechargeOrders[0].id;
   const v4Transactions = business.accountTransactions.map(
-    ({ usageCategory, referenceType, ...row }) => row,
+    withoutFundClassification,
   );
   const payload = JSON.stringify({
     version: 4,
@@ -236,7 +243,7 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
     {
       ...restored.business,
       accountTransactions: restored.business.accountTransactions.map(
-        ({ usageCategory, referenceType, ...row }) => row,
+        withoutFundClassification,
       ),
     },
     { ...business, accountTransactions: v4Transactions },
@@ -297,6 +304,99 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
   );
 });
 
+test("migrates legitimate v4 float tails into exact v5 cents", () => {
+  const business = createPrototypeState();
+  const user = business.users.find((row) => row.userId === CLIENT_USER_ID);
+  assert.ok(user);
+  const firstId = Math.max(...business.accountTransactions.map((row) => row.id)) + 1;
+  const createdAt = "2026-08-01T10:00:00Z";
+  business.accountTransactions.push(
+    {
+      id: firstId,
+      userId: user.userId,
+      type: "ADMIN_CREDIT",
+      amount: 0.1,
+      beforeBalance: 0,
+      afterBalance: 0.1,
+      reason: "旧版0.1加款",
+      operator: "vast",
+      referenceNo: null,
+      createdAt,
+    },
+    {
+      id: firstId + 1,
+      userId: user.userId,
+      type: "ADMIN_CREDIT",
+      amount: 0.2,
+      beforeBalance: 0.1,
+      afterBalance: 0.1 + 0.2,
+      reason: "旧版0.2加款",
+      operator: "vast",
+      referenceNo: null,
+      createdAt: "2026-08-01T10:01:00Z",
+    },
+  );
+  business.accountTransactions = business.accountTransactions.map(
+    withoutFundClassification,
+  );
+  user.balance = 0.1 + 0.2;
+  business.now = "2026-08-01T10:01:00Z";
+  const client = createTelegramClientState();
+  const fallback = createPrototypeState();
+  const restored = loadPersistedPrototype(
+    JSON.stringify({ version: 4, business, client }),
+    fallback,
+    createTelegramClientState(),
+  );
+
+  assert.notDeepEqual(restored.business, fallback);
+  assert.equal(getUserById(restored.business, CLIENT_USER_ID).balance, 0.3);
+  assert.deepEqual(
+    restored.business.accountTransactions.slice(-2).map((row) => ({
+      amount: row.amount,
+      beforeBalance: row.beforeBalance,
+      afterBalance: row.afterBalance,
+    })),
+    [
+      { amount: 0.1, beforeBalance: 0, afterBalance: 0.1 },
+      { amount: 0.2, beforeBalance: 0.1, afterBalance: 0.3 },
+    ],
+  );
+});
+
+test("rejects ambiguous legacy v4 sub-cent money instead of rounding it", () => {
+  const business = createPrototypeState();
+  const user = business.users.find((row) => row.userId === CLIENT_USER_ID);
+  assert.ok(user);
+  business.accountTransactions = business.accountTransactions.map(
+    withoutFundClassification,
+  );
+  business.accountTransactions.push({
+    id: Math.max(...business.accountTransactions.map((row) => row.id)) + 1,
+    userId: user.userId,
+    type: "ADMIN_CREDIT",
+    amount: 0.105,
+    beforeBalance: 0,
+    afterBalance: 0.105,
+    reason: "旧版不明确小数",
+    operator: "vast",
+    referenceNo: null,
+    createdAt: "2026-08-01T10:00:00Z",
+  });
+  user.balance = 0.105;
+  business.now = "2026-08-01T10:00:00Z";
+  const fallback = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify({ version: 4, business, client: fallbackClient }),
+    fallback,
+    fallbackClient,
+  );
+  assert.deepEqual(restored.business, fallback);
+  assert.deepEqual(restored.client, fallbackClient);
+});
+
 test("classifies v4 renewal and upgrade balance payments from rental order kinds", () => {
   let business = createPrototypeState();
   const user = business.users.find((row) => row.userName === "vast_0427");
@@ -333,7 +433,7 @@ test("classifies v4 renewal and upgrade balance payments from rental order kinds
     nowIso: "2026-08-01T11:00:00Z",
   });
   const v4Transactions = business.accountTransactions.map(
-    ({ usageCategory, referenceType, ...row }) => row,
+    withoutFundClassification,
   );
 
   const restored = loadPersistedPrototype(
@@ -371,7 +471,7 @@ test("classifies v4 admin debits as admin operations", () => {
     nowIso: "2026-08-01T10:00:00Z",
   });
   const v4Transactions = business.accountTransactions.map(
-    ({ usageCategory, referenceType, ...row }) => row,
+    withoutFundClassification,
   );
 
   const restored = loadPersistedPrototype(
@@ -408,7 +508,7 @@ test("rejects v4 rows that already contain v5 classification fields", () => {
     const business = createPrototypeState();
     business.now = "2026-08-02T00:00:00Z";
     const v4Transactions = business.accountTransactions.map(
-      ({ usageCategory, referenceType, ...row }) => row,
+      withoutFundClassification,
     );
     Object.assign(v4Transactions[0], classification);
     const client = {
@@ -444,7 +544,7 @@ test("classifies unmatched v4 balance payments as other consumption", () => {
     nowIso: "2026-08-01T10:00:00Z",
   });
   const v4Transactions = business.accountTransactions.map(
-    ({ usageCategory, referenceType, ...row }) => row,
+    withoutFundClassification,
   );
 
   const restored = loadPersistedPrototype(
@@ -469,7 +569,7 @@ test("falls back the whole payload for unknown historical v4 transaction types",
   const business = createPrototypeState();
   business.now = "2026-08-02T00:00:00Z";
   const v4Transactions = business.accountTransactions.map(
-    ({ usageCategory, referenceType, ...row }) => row,
+    withoutFundClassification,
   );
   v4Transactions.push({
     id: 99,

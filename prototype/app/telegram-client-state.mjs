@@ -99,6 +99,20 @@ function hasCentPrecision(value) {
   return Number.isSafeInteger(cents) && cents / 100 === value;
 }
 
+function normalizeLegacyCentAmount(value) {
+  const cents = Math.round(value * 100);
+  const normalized = cents / 100;
+  const tolerance =
+    Number.EPSILON * Math.max(1, Math.abs(value), Math.abs(normalized)) * 4;
+  if (
+    !Number.isSafeInteger(cents) ||
+    Math.abs(value - normalized) > tolerance
+  ) {
+    throw new Error("ambiguous legacy money value");
+  }
+  return normalized;
+}
+
 function normalizeTxHash(value) {
   return (value ?? "").trim().toLocaleLowerCase();
 }
@@ -668,14 +682,16 @@ function hasConsistentAccountBalances(business) {
         context.referenceNumbers.has(transaction.referenceNo)
       );
       if (isRelated) continue;
+      const beforeBalance = roundMoney(transaction.beforeBalance);
+      const amount = roundMoney(transaction.amount);
+      const afterBalance = roundMoney(transaction.afterBalance);
       if (
-        !balances.has(transaction.beforeBalance) ||
-        transaction.afterBalance !==
-          transaction.beforeBalance + transaction.amount
+        !balances.has(beforeBalance) ||
+        afterBalance !== roundMoney(beforeBalance + amount)
       ) {
         return false;
       }
-      balances = new Set([transaction.afterBalance]);
+      balances = new Set([afterBalance]);
     }
     while (contextIndex < contexts.length) {
       balances = expandQuarantinedBalances(
@@ -684,7 +700,7 @@ function hasConsistentAccountBalances(business) {
       );
       contextIndex += 1;
     }
-    if (!balances.has(user.balance)) return false;
+    if (!balances.has(roundMoney(user.balance))) return false;
   }
   return true;
 }
@@ -889,9 +905,16 @@ function migrateVersionFourToFive(parsed) {
   }
 
   const migrated = structuredClone(parsed);
+  migrated.business.users = migrated.business.users.map((user) => ({
+    ...user,
+    balance: normalizeLegacyCentAmount(user.balance),
+  }));
   migrated.business.accountTransactions =
     migrated.business.accountTransactions.map((transaction) => ({
       ...transaction,
+      amount: normalizeLegacyCentAmount(transaction.amount),
+      beforeBalance: normalizeLegacyCentAmount(transaction.beforeBalance),
+      afterBalance: normalizeLegacyCentAmount(transaction.afterBalance),
       ...classifyVersionFourTransaction(transaction, migrated.business),
     }));
   migrated.version = TELEGRAM_STATE_VERSION;

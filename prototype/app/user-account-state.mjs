@@ -9,6 +9,11 @@ const CONSUMPTION_CATEGORIES = new Set([
   "PACKAGE_UPGRADE",
   "OTHER_CONSUMPTION",
 ]);
+const CONSUMPTION_REFERENCE_TYPES = new Set([
+  "RENTAL_ORDER",
+  "RENTAL",
+  null,
+]);
 
 const toCents = (amount) => Math.round(amount * 100);
 const fromCents = (cents) => cents / 100;
@@ -22,6 +27,28 @@ function addSafeCents(left, right) {
     throw new Error("金额超过安全范围");
   }
   return result;
+}
+
+function toSafeCents(amount) {
+  const cents = toCents(amount);
+  if (
+    typeof amount !== "number" ||
+    !Number.isFinite(amount) ||
+    !Number.isSafeInteger(cents) ||
+    fromCents(cents) !== amount
+  ) {
+    throw new Error("金额超过安全范围");
+  }
+  return cents;
+}
+
+function sumMoney(values) {
+  return fromCents(
+    values.reduce(
+      (sum, amount) => addSafeCents(sum, toSafeCents(amount)),
+      0,
+    ),
+  );
 }
 
 function newestFirst(a, b) {
@@ -46,9 +73,11 @@ function getActiveRentalCount(rentals) {
 }
 
 function getTotalRecharge(records) {
-  return records
-    .filter((item) => item.status === "SUCCESS")
-    .reduce((sum, item) => sum + item.amount, 0);
+  return sumMoney(
+    records
+      .filter((item) => item.status === "SUCCESS")
+      .map((item) => item.amount),
+  );
 }
 
 export function createUserAccountFixtures(rentals) {
@@ -125,13 +154,15 @@ export function getUserCenterMetrics(state, nowIso) {
   const today = nowIso.slice(0, 10);
   return {
     totalUsers: state.users.length,
-    totalBalance: state.users.reduce((sum, user) => sum + user.balance, 0),
-    todayRecharge: state.rechargeRecords
-      .filter(
-        (item) =>
-          item.status === "SUCCESS" && item.createdAt.slice(0, 10) === today,
-      )
-      .reduce((sum, item) => sum + item.amount, 0),
+    totalBalance: sumMoney(state.users.map((user) => user.balance)),
+    todayRecharge: sumMoney(
+      state.rechargeRecords
+        .filter(
+          (item) =>
+            item.status === "SUCCESS" && item.createdAt.slice(0, 10) === today,
+        )
+        .map((item) => item.amount),
+    ),
     frozenUsers: state.users.filter((user) => user.status === "FROZEN").length,
   };
 }
@@ -163,12 +194,11 @@ function requireUser(state, userId) {
 }
 
 function normalizeCentAmount(amount) {
-  const amountCents = toCents(amount);
-  const normalizedAmount = fromCents(amountCents);
-  if (!Number.isSafeInteger(amountCents) || normalizedAmount !== amount) {
+  try {
+    return fromCents(toSafeCents(amount));
+  } catch {
     throw new Error("金额最多保留两位小数");
   }
-  return normalizedAmount;
 }
 
 function requirePositiveAmount(amount) {
@@ -394,6 +424,12 @@ export function chargeUserBalance(state, userId, input) {
   }
   const referenceNo = (input.referenceNo ?? "").trim();
   if (!referenceNo) throw new Error("支付单号不能为空");
+  const referenceType = input.referenceType === undefined
+    ? "RENTAL_ORDER"
+    : input.referenceType;
+  if (!CONSUMPTION_REFERENCE_TYPES.has(referenceType)) {
+    throw new Error("关联业务类型无效");
+  }
 
   const next = structuredClone(state);
   const user = requireUser(next, userId);
@@ -401,7 +437,7 @@ export function chargeUserBalance(state, userId, input) {
   appendTransaction(next, user, {
     type: "BALANCE_PAYMENT",
     usageCategory: input.usageCategory,
-    referenceType: input.referenceType ?? "RENTAL_ORDER",
+    referenceType,
     amount: amount === 0 ? 0 : -amount,
     reason: "余额支付",
     operator: "Telegram Bot",
