@@ -14,31 +14,75 @@ const rechargeSettingsFixture = {
   autoCredit: true,
 };
 
-const rechargeOrderFixtures = [
-  {
-    id: 1,
-    rechargeNo: "GYRECH202607290900000001",
-    userId: "TG82075421",
-    userName: "vast_0427",
-    network: "USDT-TRC20",
-    address: "TMockHaobotRechargeAddress888888",
-    requiredConfirmations: 12,
-    confirmations: 12,
-    baseAmount: 200,
-    decimalSuffix: 0.01,
-    payableAmount: 200.01,
-    receivedAmount: 200.01,
-    status: "SUCCESS",
-    txHash: "0xmock-recharge-history-20001",
-    reviewReason: null,
-    createdAt: "2026-07-29T09:00:00Z",
-    expiresAt: "2026-07-29T09:15:00Z",
-    detectedAt: "2026-07-29T09:01:00Z",
-    confirmedAt: "2026-07-29T09:01:10Z",
-    cancelledAt: null,
-    reviewedAt: null,
-  },
+const demoRechargeStatuses = [
+  ["PENDING", null],
+  ["CONFIRMING", "TFromConfirming0002"],
+  ["SUCCESS", "TFromSuccess0003"],
+  ["REVIEW", "TFromReview0004"],
+  ["EXPIRED", null],
+  ["CANCELLED", null],
 ];
+
+const demoRechargeUsers = [
+  ["TG54672096", "Mia_002"],
+  ["TG53349516", "telegram_8892"],
+  ["TG82075421", "vast_0427"],
+  ["TG51714866", "gy_user18"],
+  ["TG55733289", "Luna_711"],
+  ["TG82019818", "jacky_998"],
+];
+
+const rechargeOrderFixtures = demoRechargeStatuses.map(
+  ([status, fromAddress], index) => {
+    const id = index + 101;
+    const [userId, userName] = demoRechargeUsers[index];
+    const baseAmount = [120, 150, 200, 250, 300, 350][index];
+    const decimalSuffix = [0.02, 0.03, 0.01, 0.04, 0.05, 0.06][index];
+    const payableAmount = baseAmount + decimalSuffix;
+    const hasDetection = ["CONFIRMING", "SUCCESS", "REVIEW"].includes(status);
+    const isSuccess = status === "SUCCESS";
+    return {
+      id,
+      rechargeNo: isSuccess
+        ? "GYRECH202607290900000001"
+        : `GYRECH20260730080000${String(id).padStart(4, "0")}`,
+      userId,
+      userName,
+      network: "USDT-TRC20",
+      address: "TMockHaobotRechargeAddress888888",
+      requiredConfirmations: 12,
+      confirmations: status === "SUCCESS" ? 12 : hasDetection ? status === "CONFIRMING" ? 3 : 1 : 0,
+      baseAmount,
+      decimalSuffix,
+      payableAmount,
+      receivedAmount: hasDetection
+        ? status === "REVIEW" ? baseAmount : payableAmount
+        : null,
+      fromAddress,
+      status,
+      txHash: hasDetection
+        ? isSuccess ? "0xmock-recharge-history-20001" : `0xmock-recharge-status-${id}`
+        : null,
+      reviewReason: status === "REVIEW" ? "到账金额不匹配" : null,
+      reviewKind: null,
+      previousStatus: null,
+      createdAt: isSuccess
+        ? "2026-07-29T09:00:00Z"
+        : `2026-07-30T08:00:0${index + 1}Z`,
+      expiresAt: isSuccess
+        ? "2026-07-29T09:15:00Z"
+        : status === "EXPIRED"
+        ? "2026-07-30T08:15:00Z"
+        : "2026-07-30T08:40:00Z",
+      detectedAt: isSuccess
+        ? "2026-07-29T09:01:00Z"
+        : hasDetection ? "2026-07-30T08:02:00Z" : null,
+      confirmedAt: isSuccess ? "2026-07-29T09:01:10Z" : null,
+      cancelledAt: status === "CANCELLED" ? "2026-07-30T08:10:00Z" : null,
+      reviewedAt: status === "REVIEW" ? "2026-07-30T08:03:00Z" : null,
+    };
+  },
+);
 
 const numberFixtures = [
   { id: 1, phoneNumber: "+888 0576 3924", countryCode: "+888", category: "HAS_FOUR", status: "RENTED", prices: { 30: 65, 60: 130, 90: 195 }, currentUser: "vast_0427", rentalId: 101, startedAt: "2026-07-18T03:20:00Z", endsAt: "2026-08-17T03:20:00Z", rentalCount: 8, revenue: 520, createdAt: "2026-05-12T02:00:00Z" },

@@ -17,9 +17,10 @@ import {
 } from "./user-balance-usage.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
-export const TELEGRAM_STATE_VERSION = 5;
+export const TELEGRAM_STATE_VERSION = 6;
 const VERSION_THREE = 3;
 const VERSION_FOUR = 4;
+const VERSION_FIVE = 5;
 const DEFAULT_REQUIRED_CONFIRMATIONS = 12;
 const FUND_CATEGORY_VALUES = new Set(Object.values(FUND_CATEGORIES));
 const REFERENCE_TYPE_VALUES = new Set(Object.values(REFERENCE_TYPES));
@@ -330,6 +331,7 @@ function isRechargeOrderRow(row) {
     (row.receivedAmount === null || (
       isFiniteNumber(row.receivedAmount) && row.receivedAmount > 0
     )) &&
+    (row.fromAddress === null || isNonEmptyString(row.fromAddress)) &&
     [
       "PENDING",
       "DETECTED",
@@ -368,6 +370,7 @@ function isRechargeOrderRow(row) {
 
 function hasEmptyDetectionFields(row) {
   return row.receivedAmount === null &&
+    row.fromAddress === null &&
     row.txHash === null &&
     row.detectedAt === null;
 }
@@ -738,8 +741,9 @@ function isValidBusinessStateWithRows(
 }
 
 function isValidVersionFourBusinessState(business) {
+  const normalized = normalizeLegacyRechargeFromAddresses(business);
   return isValidBusinessStateWithRows(
-    business,
+    normalized,
     isVersionFourUserRow,
     isVersionFourTransactionRow,
   );
@@ -751,6 +755,21 @@ function isValidBusinessState(business) {
     isUserRow,
     isTransactionRow,
   );
+}
+
+function normalizeLegacyRechargeFromAddresses(business) {
+  if (!isRecord(business) || !Array.isArray(business.rechargeOrders)) {
+    return business;
+  }
+  const normalized = structuredClone(business);
+  normalized.rechargeOrders = normalized.rechargeOrders.map((order) =>
+    isRecord(order) ? { ...order, fromAddress: null } : order
+  );
+  return normalized;
+}
+
+function isValidVersionFiveBusinessState(business) {
+  return isValidBusinessState(normalizeLegacyRechargeFromAddresses(business));
 }
 
 function isValidClientState(client, business) {
@@ -917,13 +936,30 @@ function migrateVersionFourToFive(parsed) {
       afterBalance: normalizeLegacyCentAmount(transaction.afterBalance),
       ...classifyVersionFourTransaction(transaction, migrated.business),
     }));
-  migrated.version = TELEGRAM_STATE_VERSION;
+  migrated.version = VERSION_FIVE;
   if (
-    !isValidBusinessState(migrated.business) ||
+    !isValidVersionFiveBusinessState(migrated.business) ||
     !isValidClientState(migrated.client, migrated.business)
   ) {
     throw new Error("invalid migrated version 5 state");
   }
+  return migrated;
+}
+
+function migrateVersionFiveToSix(parsed) {
+  if (
+    !isRecord(parsed) ||
+    parsed.version !== VERSION_FIVE ||
+    !isValidVersionFiveBusinessState(parsed.business) ||
+    !isValidClientState(parsed.client, parsed.business)
+  ) {
+    throw new Error("invalid version 5 state");
+  }
+  const migrated = structuredClone(parsed);
+  migrated.version = TELEGRAM_STATE_VERSION;
+  migrated.business.rechargeOrders = migrated.business.rechargeOrders.map(
+    (order) => ({ ...order, fromAddress: null }),
+  );
   return migrated;
 }
 
@@ -940,6 +976,9 @@ export function loadPersistedPrototype(
     }
     if (parsed.version === VERSION_FOUR) {
       parsed = migrateVersionFourToFive(parsed);
+    }
+    if (parsed.version === VERSION_FIVE) {
+      parsed = migrateVersionFiveToSix(parsed);
     }
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||
@@ -1187,6 +1226,7 @@ export function detectClientRechargeOrder(
     receivedAmount,
     txHash,
     nowIso,
+    "TUserDemoFromAddress88800001",
   );
   const order = currentRechargeOrder(business, clientState);
   return rechargeClientResult(

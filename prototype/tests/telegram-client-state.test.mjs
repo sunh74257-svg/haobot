@@ -62,6 +62,7 @@ function createActualBaseVersionThreePayload() {
     delete order.address;
     delete order.requiredConfirmations;
     delete order.confirmations;
+    delete order.fromAddress;
   }
   payload.business.accountTransactions =
     payload.business.accountTransactions.map(
@@ -87,7 +88,7 @@ function assertVersionThreeMutationRejected(mutate, label) {
   assert.deepEqual(restored.client, fallbackClient, label);
 }
 
-test("migrates an actual base-version v3 payload to v5 without losing state", () => {
+test("migrates an actual base-version v3 payload to v6 without losing state", () => {
   const payload = createActualBaseVersionThreePayload();
   payload.business.rechargeSettings.receivingAddress = "TLegacySharedAddress";
   payload.business.rechargeSettings.minBaseAmount = 20;
@@ -111,7 +112,7 @@ test("migrates an actual base-version v3 payload to v5 without losing state", ()
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 5);
+  assert.equal(TELEGRAM_STATE_VERSION, 6);
   assert.deepEqual({
     users: restored.business.users,
     rentals: restored.business.rentals,
@@ -150,13 +151,20 @@ test("migrates an actual base-version v3 payload to v5 without losing state", ()
       requiredConfirmations: order.requiredConfirmations,
       confirmations: order.confirmations,
     })),
-    [{
-      userName: "vast_0427",
+    [
+      ["Mia_002", 0],
+      ["telegram_8892", 1],
+      ["vast_0427", 12],
+      ["gy_user18", 1],
+      ["Luna_711", 0],
+      ["jacky_998", 0],
+    ].map(([userName, confirmations]) => ({
+      userName,
       network: "USDT-TRC20",
       address: "TLegacySharedAddress",
       requiredConfirmations: 12,
-      confirmations: 12,
-    }],
+      confirmations,
+    })),
   );
   assert.deepEqual(
     restored.business.rechargeOrders.map((order) => {
@@ -166,6 +174,7 @@ test("migrates an actual base-version v3 payload to v5 without losing state", ()
       delete legacyOrder.address;
       delete legacyOrder.requiredConfirmations;
       delete legacyOrder.confirmations;
+      delete legacyOrder.fromAddress;
       return legacyOrder;
     }),
     payload.business.rechargeOrders,
@@ -231,7 +240,7 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
   const fallbackClient = createTelegramClientState();
   assert.notDeepEqual(client, fallbackClient);
   const restored = loadPersistedPrototype(payload, fallback, fallbackClient);
-  assert.equal(TELEGRAM_STATE_VERSION, 5);
+  assert.equal(TELEGRAM_STATE_VERSION, 6);
   assert.notDeepEqual(restored.business, fallback);
   assert.equal(restored.business.now, "2026-08-01T12:00:00Z");
   assert.equal(
@@ -246,7 +255,14 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
         withoutFundClassification,
       ),
     },
-    { ...business, accountTransactions: v4Transactions },
+    {
+      ...business,
+      rechargeOrders: business.rechargeOrders.map((order) => ({
+        ...order,
+        fromAddress: null,
+      })),
+      accountTransactions: v4Transactions,
+    },
   );
   assert.deepEqual(restored.client, client);
   assert.notDeepEqual(restored.client, fallbackClient);
@@ -302,6 +318,62 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
     ).referenceType,
     "RENTAL_ORDER",
   );
+});
+
+test("migrates v5 recharge orders with a null sender address", () => {
+  const business = createPrototypeState();
+  const client = createTelegramClientState();
+  const payload = JSON.parse(serializePrototype(business, client));
+  payload.version = 5;
+  payload.business.now = "2026-08-07T09:00:00Z";
+  payload.client.scene = "PERSONAL_CENTER";
+  for (const order of payload.business.rechargeOrders) {
+    delete order.fromAddress;
+  }
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(payload),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+
+  assert.equal(TELEGRAM_STATE_VERSION, 6);
+  assert.equal(restored.business.now, payload.business.now);
+  assert.equal(restored.client.scene, payload.client.scene);
+  assert.ok(
+    restored.business.rechargeOrders.every(
+      (order) => order.fromAddress === null,
+    ),
+  );
+});
+
+test("version 6 rejects blank non-null recharge sender addresses", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const payload = JSON.parse(serializePrototype(
+    createPrototypeState(),
+    createTelegramClientState(),
+  ));
+  payload.version = 6;
+  payload.business.now = "2026-08-07T10:00:00Z";
+  payload.client.scene = "PERSONAL_CENTER";
+  const baseline = loadPersistedPrototype(
+    JSON.stringify(payload),
+    fallbackBusiness,
+    fallbackClient,
+  );
+  assert.equal(baseline.business.now, payload.business.now);
+  assert.equal(baseline.client.scene, payload.client.scene);
+
+  payload.business.rechargeOrders[0].fromAddress = " ";
+  const restored = loadPersistedPrototype(
+    JSON.stringify(payload),
+    fallbackBusiness,
+    fallbackClient,
+  );
+
+  assert.deepEqual(restored.business, fallbackBusiness);
+  assert.deepEqual(restored.client, fallbackClient);
 });
 
 test("migrates legitimate v4 float tails into exact v5 cents", () => {
@@ -1183,13 +1255,14 @@ test("persisted prototype state round-trips with a version", () => {
   );
 
   assert.equal(restored.client.userId, CLIENT_USER_ID);
-  assert.equal(JSON.parse(serializePrototype(business, client)).version, 5);
+  assert.equal(JSON.parse(serializePrototype(business, client)).version, 6);
   assert.equal(restored.business.users.length, business.users.length);
   assert.equal(restored.business.numbers.length, business.numbers.length);
 });
 
 test("version 3 round-trips all 99 cent suffixes at 10U and 10000U", () => {
   let business = createPrototypeState();
+  const fixtureOrderCount = business.rechargeOrders.length;
   appendPersistenceTestUsers(business, 198);
   let userIndex = business.users.length - 198;
 
@@ -1219,7 +1292,10 @@ test("version 3 round-trips all 99 cent suffixes at 10U and 10000U", () => {
     createTelegramClientState(),
   );
 
-  assert.equal(restored.business.rechargeOrders.length, 199);
+  assert.equal(
+    restored.business.rechargeOrders.length,
+    fixtureOrderCount + 198,
+  );
   for (const baseAmount of [10, 10_000]) {
     const orders = restored.business.rechargeOrders.filter(
       (order) => order.baseAmount === baseAmount,
@@ -1877,7 +1953,9 @@ test("version 3 persistence rejects inconsistent TRC20 success side effects", ()
       business.rechargeRecords[0].referenceOrderId = 999;
     }],
     ["record references a non-success order", (business) => {
-      const order = business.rechargeOrders[0];
+      const order = business.rechargeOrders.find(
+        (row) => row.id === business.rechargeRecords[0].referenceOrderId,
+      );
       order.status = "REVIEW";
       order.reviewReason = "人工复核";
       order.reviewedAt = "2026-07-29T09:02:00Z";
@@ -1938,7 +2016,9 @@ test("version 3 persistence rejects inconsistent TRC20 success side effects", ()
       business.accountTransactions[0].referenceNo = "GYRECH-MISMATCH";
     }],
     ["user balance differs from ledger", (business) => {
-      const order = business.rechargeOrders[0];
+      const order = business.rechargeOrders.find(
+        (row) => row.id === business.rechargeRecords[0].referenceOrderId,
+      );
       business.users.find((user) => user.userId === order.userId).balance = 0;
     }],
   ];
@@ -2523,6 +2603,7 @@ test("recharge adapters preserve the rental-order return target", () => {
   );
 
   assert.equal(confirmed.order.status, "SUCCESS");
+  assert.equal(confirmed.order.fromAddress, "TUserDemoFromAddress88800001");
   assert.equal(confirmed.client.scene, "RECHARGE_RESULT");
   assert.equal(confirmed.client.activeRechargeOrderId, created.order.id);
   assert.equal(confirmed.client.rechargeReturnScene, "ORDER_PENDING");

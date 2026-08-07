@@ -88,6 +88,7 @@ export function createRechargeOrder(state, userId, baseAmount, nowIso) {
     decimalSuffix,
     payableAmount,
     receivedAmount: null,
+    fromAddress: null,
     status: "PENDING",
     txHash: null,
     reviewReason: null,
@@ -151,7 +152,14 @@ export function detectRechargeOrder(
   receivedAmount,
   txHash,
   nowIso,
+  fromAddress = null,
 ) {
+  const normalizedFromAddress = fromAddress === null
+    ? null
+    : String(fromAddress).trim();
+  if (fromAddress !== null && !normalizedFromAddress) {
+    throw new Error("用户转出地址不能为空");
+  }
   const normalizedTxHash = normalizeTxHash(txHash);
   if (!normalizedTxHash) throw new Error("交易哈希不能为空");
   if (
@@ -176,6 +184,7 @@ export function detectRechargeOrder(
 
   const next = structuredClone(state);
   const order = requireOrder(next, orderId);
+  order.fromAddress = normalizedFromAddress;
   if (!["PENDING", "EXPIRED"].includes(order.status)) {
     throw new Error("充值订单状态无效");
   }
