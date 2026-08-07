@@ -37,6 +37,7 @@ import {
 import {
   formatMoney,
   formatSignedMoney,
+  GlobalUserFundLedger,
   UserBalanceSummary,
   UserFundLedger,
   type FundPreset,
@@ -47,7 +48,7 @@ type DetailTab =
   | "funds"
   | "rentals"
   | "assets";
-type UserCenterTab = "account" | "orders" | "settings";
+type UserCenterTab = "account" | "funds" | "orders" | "settings";
 
 type AdjustmentForm = {
   direction: "CREDIT" | "DEBIT";
@@ -100,6 +101,13 @@ const detailTabs: { key: DetailTab; label: string }[] = [
   { key: "rentals", label: "租赁记录" },
   { key: "assets", label: "资产历史" },
 ];
+
+const userCenterTabs = [
+  ["account", "用户账户"],
+  ["funds", "资金明细"],
+  ["orders", "充值订单"],
+  ["settings", "充值配置"],
+] as const;
 
 const money = formatMoney;
 
@@ -323,11 +331,7 @@ export default function UserAdminPage({
   return (
     <>
       <nav className="resource-tabs user-center-tabs" aria-label="用户中心页面">
-        {([
-          ["account", "用户账户"],
-          ["orders", "充值订单"],
-          ["settings", "充值配置"],
-        ] as const).map(([key, label]) => (
+        {userCenterTabs.map(([key, label]) => (
           <button
             key={key}
             aria-pressed={userCenterTab === key}
@@ -401,7 +405,6 @@ export default function UserAdminPage({
                 <th className="fund-money-heading">累计充值</th>
                 <th className="fund-money-heading">累计消费</th>
                 <th className="fund-money-heading">后台净调整</th>
-                <th>资金状态</th>
                 <th>最近资金变动</th>
                 <th>账户状态</th>
                 <th className="sticky-action">操作</th>
@@ -420,7 +423,14 @@ export default function UserAdminPage({
                     </span>
                   </td>
                   <td className="user-id-cell">{user.userId}</td>
-                  <td className="fund-money-cell">{money(user.currentBalance)}</td>
+                  <td className="fund-money-cell user-current-balance">
+                    <span>{money(user.currentBalance)}</span>
+                    {!user.isBalanced && (
+                      <span className="fund-inline-risk" role="status">
+                        <span aria-hidden="true">!</span>余额异常
+                      </span>
+                    )}
+                  </td>
                   <td className="fund-money-cell">
                     <button
                       className="link-button"
@@ -450,18 +460,6 @@ export default function UserAdminPage({
                     >
                       {formatSignedMoney(user.adminNetAdjustment)}
                     </button>
-                  </td>
-                  <td>
-                    <span
-                      className={`account-state-chip ${
-                        user.isBalanced ? "fund-balanced" : "fund-unbalanced"
-                      }`}
-                    >
-                      <span className="fund-status-icon" aria-hidden="true">
-                        {user.isBalanced ? "✓" : "!"}
-                      </span>
-                      {user.isBalanced ? "账务平衡" : "账务异常"}
-                    </span>
                   </td>
                   <td>{dateTime(user.latestTransactionAt)}</td>
                   <td>
@@ -553,6 +551,16 @@ export default function UserAdminPage({
         />
       )}
       </>}
+      {userCenterTab === "funds" && (
+        <GlobalUserFundLedger
+          state={state}
+          onOpenRechargeOrder={(referenceNo) => {
+            setFocusedRechargeNo(referenceNo);
+            setUserCenterTab("orders");
+          }}
+          onOpenRental={(referenceNo) => onOpenRental?.(referenceNo)}
+        />
+      )}
       {userCenterTab === "orders" && (
         <RechargeOrdersPanel
           state={state}

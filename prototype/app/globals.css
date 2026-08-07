@@ -286,9 +286,11 @@ input:focus, select:focus, textarea:focus { border-color: #73aaf1; box-shadow: 0
 @media (max-width: 1450px) { .user-metrics-grid { grid-template-columns: repeat(2, 1fr); } }
 
 /* Decimal recharge integration */
-.user-center-tabs { min-height: 54px; padding-inline: 8px; overflow-x: auto; }
+.user-center-tabs { min-height: 54px; padding-inline: 8px; overflow-x: auto; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .user-center-tabs button { min-width: 132px; display: flex; align-items: center; justify-content: center; padding: 0 16px; text-align: center; }
 .user-center-tabs button strong { color: inherit; font-size: 12px; }
+.user-current-balance { display: flex; align-items: center; gap: 7px; }
+.fund-inline-risk { display: inline-flex; align-items: center; gap: 3px; color: #e5484d; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .recharge-table-panel table { min-width: 1260px; }
 .recharge-row-actions { min-width: 220px; }
 .recharge-row-actions > button:disabled { color: #b4bdc7; opacity: 1; }
