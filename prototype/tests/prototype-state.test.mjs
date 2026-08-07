@@ -183,7 +183,7 @@ test("timed synchronization expires active rentals and releases their number", (
   assert.equal(number.rentalId, null);
 });
 
-test("timed synchronization expires recharge orders without a manual refresh", () => {
+test("timed synchronization expires the due recharge order without affecting later pending orders", () => {
   const created = createRechargeOrder(
     createPrototypeState(),
     CLIENT_USER_ID,
@@ -200,7 +200,7 @@ test("timed synchronization expires recharge orders without a manual refresh", (
     next.rechargeOrders.find((order) => order.id === created.order.id).status,
     "EXPIRED",
   );
-  assert.equal(getRechargeOrderMetrics(next, next.now).pendingCount, 0);
+  assert.equal(getRechargeOrderMetrics(next, next.now).pendingCount, 1);
 });
 
 test("overview metrics derive status distribution and daily revenue from state", () => {
