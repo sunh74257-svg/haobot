@@ -57,7 +57,15 @@ import {
   completeVerificationCodeOrder,
   failVerificationCodeOrder,
   filterVerificationCodeOrders,
+  releaseVerificationCodeOrder,
 } from "./verification-code-order-state.mjs";
+import {
+  backfillActiveNotificationsForAdmin,
+  createTgAdminAccount,
+  removeTgAdminAccount,
+  retryTgAdminNotification,
+  updateTgAdminAccount,
+} from "./tg-admin-notification-state.mjs";
 import UserAdminPage from "./user-admin";
 
 type PageKey = "overview" | "resources" | "rentals" | "users";
@@ -74,12 +82,22 @@ type VerificationCodeOrder = {
   requestedAt: string;
   expiresAt: string;
   handler: string | null;
+  claimedBy: string | null;
   processingAt: string | null;
   completedAt: string | null;
   failedAt: string | null;
   maskedCode: string | null;
   failureReason: string | null;
+  timeline: Array<{
+    id: number;
+    event: string;
+    adminId: number | null;
+    source: string;
+    reason: string | null;
+    createdAt: string;
+  }>;
 };
+type TgAdminAccount = BusinessState["tgAdminAccounts"][number];
 type VerificationNumber = { id: number; phoneNumber: string };
 type VerificationRental = {
   id: number;
@@ -95,6 +113,10 @@ type VerificationCodeOrdersPageProps = {
   setState: React.Dispatch<React.SetStateAction<BusinessState>>;
   setToast: (message: string) => void;
   nowIso: string;
+  focusOrderId?: number | null;
+  onFocusConsumed?: () => void;
+  onOpenSettings?: () => void;
+  onOpenAdminBot?: (adminId?: number) => void;
 };
 type RentalsPageProps = {
   state: BusinessState;
@@ -480,6 +502,7 @@ function PanelHeader({ title, subtitle, action, onAction }: { title: string; sub
 
 function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }: any) {
   const [tab, setTab] = useState<ResourceTab>("numbers");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const availableCount = state.numbers.filter((number: any) => number.status === "AVAILABLE").length;
   const enabledPackages = state.packages.filter((item: any) => item.enabled).length;
   const codeOrders = state.verificationCodeOrders as VerificationCodeOrder[];
@@ -509,9 +532,25 @@ function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }:
       {tab === "numbers" ? (
         <NumbersPage state={state} setState={setState} setToast={setToast} navigate={navigate} nowIso={nowIso} />
       ) : tab === "codeOrders" ? (
-        <VerificationCodeOrdersPage state={state} setState={setState} setToast={setToast} nowIso={nowIso} />
+        <VerificationCodeOrdersPage
+          state={state}
+          setState={setState}
+          setToast={setToast}
+          nowIso={nowIso}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
       ) : (
         <PackagesPage state={state} setState={setState} setToast={setToast} />
+      )}
+      {settingsOpen && (
+        <TgAdminSettingsDrawer
+          state={state}
+          setState={setState}
+          setToast={setToast}
+          nowIso={nowIso}
+          onClose={() => setSettingsOpen(false)}
+          onOpenAdminBot={() => setToast("管理员 Bot 原型正在打开")}
+        />
       )}
     </>
   );
@@ -631,6 +670,10 @@ export function VerificationCodeOrdersPage({
   setState,
   setToast,
   nowIso,
+  focusOrderId = null,
+  onFocusConsumed,
+  onOpenSettings,
+  onOpenAdminBot,
 }: VerificationCodeOrdersPageProps) {
   const [keyword, setKeyword] = useState("");
   const [status, setStatus] = useState("");
@@ -641,6 +684,10 @@ export function VerificationCodeOrdersPage({
   const rentals = state.rentals as VerificationRental[];
   const orders = filterVerificationCodeOrders(codeOrders, numbers, applied) as VerificationCodeOrder[];
   const selected = codeOrders.find((order) => order.id === selectedId) ?? null;
+  const webAdmin = state.tgAdminAccounts.find(
+    (admin) => admin.backendOperator === "vast" && admin.enabled,
+  );
+  const webAdminId = webAdmin ? String(webAdmin.id) : null;
   const today = nowIso.slice(0, 10);
   const metrics = [
     ["待处理", codeOrders.filter((order) => order.status === "PENDING").length],
@@ -649,14 +696,29 @@ export function VerificationCodeOrdersPage({
     ["已超时", codeOrders.filter((order) => order.status === "EXPIRED").length],
   ];
 
+  useEffect(() => {
+    if (focusOrderId === null) return;
+    if (codeOrders.some((order) => order.id === focusOrderId)) {
+      setSelectedId(focusOrderId);
+    }
+    onFocusConsumed?.();
+  }, [codeOrders, focusOrderId, onFocusConsumed]);
+
   const processOrder = (order: VerificationCodeOrder) => {
-    if (order.status === "PROCESSING" && order.handler === "vast") {
+    if (order.status === "PROCESSING" && order.handler === webAdminId) {
       setSelectedId(order.id);
       return;
     }
     if (order.status !== "PENDING") return;
     try {
-      const next = claimVerificationCodeOrder(state, order.id, "vast", nowIso);
+      if (webAdminId === null) throw new Error("当前后台操作员未绑定 TG 管理员");
+      const next = claimVerificationCodeOrder(
+        state,
+        order.id,
+        webAdminId,
+        nowIso,
+        "WEB_ADMIN",
+      );
       setState(next);
       setSelectedId(order.id);
       setToast("收码订单已领取");
@@ -678,7 +740,7 @@ export function VerificationCodeOrdersPage({
       </div>
     </section>
     <section className="panel table-panel">
-      <div className="table-toolbar"><div><h2>收码订单列表</h2><p>人工领取并处理用户提交的收码请求 · 当前筛选 {orders.length} 条</p></div></div>
+      <div className="table-toolbar"><div><h2>收码订单列表</h2><p>人工领取并处理用户提交的收码请求 · 当前筛选 {orders.length} 条</p></div><div><button className="plain-button" onClick={onOpenSettings}>TG管理员设置</button><button className="primary-button" onClick={() => onOpenAdminBot?.(webAdmin?.id)}>管理员Bot原型</button></div></div>
       <div className="table-wrap">
         <table className="code-order-table">
           <thead><tr><th>收码订单号</th><th>完整号码</th><th>用户名 / UID</th><th>租赁订单号</th><th>套餐 / 剩余次数</th><th>申请时间</th><th>剩余处理时间</th><th>状态</th><th>处理人</th><th className="sticky-action">操作</th></tr></thead>
@@ -686,7 +748,10 @@ export function VerificationCodeOrdersPage({
             const number = numbers.find((item) => item.id === order.numberId);
             const rental = rentals.find((item) => item.id === order.rentalId);
             const active = ["PENDING", "PROCESSING"].includes(order.status);
-            const canProcess = order.status === "PENDING" || (order.status === "PROCESSING" && order.handler === "vast");
+            const owner = state.tgAdminAccounts.find(
+              (admin) => String(admin.id) === order.claimedBy,
+            );
+            const canProcess = order.status === "PENDING" || (order.status === "PROCESSING" && order.handler === webAdminId);
             return <tr key={order.id}>
               <td><span className="business-no">{order.requestNo}</span></td>
               <td className="phone-cell">{number?.phoneNumber ?? "号码已删除"}</td>
@@ -696,7 +761,7 @@ export function VerificationCodeOrdersPage({
               <td>{dateTime(order.requestedAt)}</td>
               <td>{active ? <b className="code-order-countdown">{formatCountdown(getRemainingSeconds(order.expiresAt, nowIso))}</b> : "—"}</td>
               <td><span className="date-stack"><VerificationCodeOrderStatus order={order} />{order.status === "COMPLETED" && order.maskedCode ? <small>验证码 {order.maskedCode}</small> : null}</span></td>
-              <td><EmptyValue>{order.handler}</EmptyValue></td>
+              <td><EmptyValue>{owner ? `${owner.displayName} (@${owner.username})` : null}</EmptyValue></td>
               <td className="sticky-action"><div className="code-order-actions"><button className="link-button" onClick={() => setSelectedId(order.id)}>查看详情</button><button className="link-button" disabled={!canProcess} onClick={() => processOrder(order)}>处理</button></div></td>
             </tr>;
           })}</tbody>
@@ -710,6 +775,7 @@ export function VerificationCodeOrdersPage({
       setState={setState}
       setToast={setToast}
       nowIso={nowIso}
+      webAdminId={webAdminId}
       onClose={() => setSelectedId(null)}
       onProcess={() => processOrder(selected)}
     />}
@@ -722,10 +788,12 @@ function VerificationCodeOrderDrawer({
   setState,
   setToast,
   nowIso,
+  webAdminId,
   onClose,
   onProcess,
 }: VerificationCodeOrdersPageProps & {
   order: VerificationCodeOrder;
+  webAdminId: string | null;
   onClose: () => void;
   onProcess: () => void;
 }) {
@@ -771,7 +839,8 @@ function VerificationCodeOrderDrawer({
 
   const complete = () => {
     try {
-      setState(completeVerificationCodeOrder(state, order.id, "vast", code, nowIso));
+      if (webAdminId === null) throw new Error("当前后台操作员未绑定 TG 管理员");
+      setState(completeVerificationCodeOrder(state, order.id, webAdminId, code, nowIso, "WEB_ADMIN"));
       setToast("验证码已提交");
       onClose();
     } catch (error) {
@@ -780,23 +849,150 @@ function VerificationCodeOrderDrawer({
   };
   const fail = () => {
     try {
-      setState(failVerificationCodeOrder(state, order.id, "vast", failureReason, nowIso));
+      if (webAdminId === null) throw new Error("当前后台操作员未绑定 TG 管理员");
+      setState(failVerificationCodeOrder(state, order.id, webAdminId, failureReason, nowIso, "WEB_ADMIN"));
       setToast("收码订单已标记为处理失败");
       onClose();
     } catch (error) {
       setToast(error instanceof Error ? error.message : "收码订单处理失败");
     }
   };
-  const ownedProcessing = order.status === "PROCESSING" && order.handler === "vast";
+  const release = () => {
+    try {
+      if (webAdminId === null) throw new Error("当前后台操作员未绑定 TG 管理员");
+      setState(releaseVerificationCodeOrder(state, order.id, webAdminId, nowIso, "WEB_ADMIN"));
+      setToast("收码订单已释放");
+      onClose();
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "收码订单释放失败");
+    }
+  };
+  const ownedProcessing = order.status === "PROCESSING" && order.handler === webAdminId;
 
   return <div className="overlay"><aside className="drawer code-order-detail">
     <header><div><span className="eyebrow">收码订单详情</span><h2>{number?.phoneNumber ?? "号码已删除"}</h2><p>{order.requestNo}</p></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
     <div className="drawer-status"><VerificationCodeOrderStatus order={order} /><span>{order.userName} · {rental?.packageNameSnapshot}</span></div>
     <div className="drawer-body"><InfoGrid items={items} /><div className="timeline">{timeline.map(([label, time]) => <div className="done" key={label}><i /><span><strong>{label}</strong><small>{dateTime(time)}</small></span></div>)}</div></div>
     <footer className="drawer-footer">
-      {order.status === "PENDING" ? <button className="primary-button" onClick={onProcess}>处理</button> : ownedProcessing ? <div className="code-order-process-form"><label><span>验证码</span><input aria-label="验证码" inputMode="numeric" value={code} onChange={(event) => setCode(event.target.value)} placeholder="输入5至6位数字" /></label><button className="primary-button" onClick={complete}>提交验证码</button><label><span>失败原因 <b>*</b></span><input aria-label="失败原因" required value={failureReason} onChange={(event) => setFailureReason(event.target.value)} placeholder="填写失败原因" /></label><button className="plain-button danger-outline" onClick={fail}>处理失败</button></div> : <button className="primary-button" disabled>处理</button>}
+      {order.status === "PENDING" ? <button className="primary-button" onClick={onProcess}>处理</button> : ownedProcessing ? <div className="code-order-process-form"><label><span>验证码</span><input aria-label="验证码" inputMode="numeric" value={code} onChange={(event) => setCode(event.target.value)} placeholder="输入5至6位数字" /></label><button className="primary-button" onClick={complete}>提交验证码</button><label><span>失败原因 <b>*</b></span><input aria-label="失败原因" required value={failureReason} onChange={(event) => setFailureReason(event.target.value)} placeholder="填写失败原因" /></label><button className="plain-button danger-outline" onClick={fail}>处理失败</button><button className="plain-button" onClick={release}>释放订单</button></div> : <button className="primary-button" disabled>处理</button>}
     </footer>
   </aside></div>;
+}
+
+type TgAdminDraft = Pick<
+  TgAdminAccount,
+  | "tgUserId"
+  | "username"
+  | "displayName"
+  | "backendOperator"
+  | "enabled"
+  | "notifyNewOrders"
+>;
+
+function TgAdminSettingsDrawer({
+  state,
+  setState,
+  setToast,
+  nowIso,
+  onClose,
+  onOpenAdminBot,
+}: {
+  state: BusinessState;
+  setState: React.Dispatch<React.SetStateAction<BusinessState>>;
+  setToast: (message: string) => void;
+  nowIso: string;
+  onClose: () => void;
+  onOpenAdminBot: (adminId: number) => void;
+}) {
+  const [editing, setEditing] = useState<TgAdminAccount | "NEW" | null>(null);
+  const failedNotifications = state.tgAdminNotifications.filter(
+    (notification) => notification.deliveryStatus === "FAILED",
+  );
+
+  const updateAccount = (admin: TgAdminAccount, patch: Partial<TgAdminDraft>) => {
+    try {
+      const updated = updateTgAdminAccount(state, admin.id, patch, nowIso);
+      let business = updated.business;
+      if (updated.admin.enabled && updated.admin.notifyNewOrders) {
+        business = backfillActiveNotificationsForAdmin(
+          business,
+          admin.id,
+          nowIso,
+        ).business;
+      }
+      setState(business);
+      setToast("TG管理员配置已更新");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "TG管理员配置更新失败");
+    }
+  };
+
+  const removeAccount = (admin: TgAdminAccount) => {
+    try {
+      setState(removeTgAdminAccount(state, admin.id).business);
+      setToast("TG管理员已解除绑定");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "解除绑定失败");
+    }
+  };
+
+  return <div className="overlay"><aside className="drawer tg-admin-settings-drawer">
+    <header><div><span className="eyebrow">通知与处理账号</span><h2>TG管理员设置</h2><p>多个管理员可同时接收新收码订单，第一位领取者负责处理</p></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
+    <div className="drawer-body">
+      <div className="tg-admin-toolbar"><div><strong>已绑定 {state.tgAdminAccounts.length} 个账号</strong><span>账号与后台操作员一一对应</span></div><button className="primary-button" onClick={() => setEditing("NEW")}><Plus size={15} />新增管理员</button></div>
+      <div className="table-wrap tg-admin-table"><table><thead><tr><th>TG 用户名</th><th>TG User ID</th><th>显示名称</th><th>后台操作员</th><th>新订单通知</th><th>账号启用</th><th>操作</th></tr></thead><tbody>{state.tgAdminAccounts.map((admin) => <tr key={admin.id}><td><strong>@{admin.username}</strong></td><td className="business-no">{admin.tgUserId}</td><td>{admin.displayName}</td><td>{admin.backendOperator}</td><td><button aria-label={`${admin.username}新订单通知`} className={`switch ${admin.notifyNewOrders ? "on" : ""}`} onClick={() => updateAccount(admin, { notifyNewOrders: !admin.notifyNewOrders })}><i /></button></td><td><button aria-label={`${admin.username}账号启用`} className={`switch ${admin.enabled ? "on" : ""}`} onClick={() => updateAccount(admin, { enabled: !admin.enabled })}><i /></button></td><td><div className="tg-admin-actions"><button onClick={() => setEditing(admin)}>编辑</button><button onClick={() => onOpenAdminBot(admin.id)}>打开私聊</button><button className="danger" onClick={() => removeAccount(admin)}>解除绑定</button></div></td></tr>)}</tbody></table></div>
+      <section className="tg-delivery-section"><h3>通知投递</h3>{failedNotifications.length === 0 ? <p>当前没有投递失败的通知</p> : failedNotifications.map((notification) => { const admin = state.tgAdminAccounts.find((row) => row.id === notification.adminId); const order = state.verificationCodeOrders.find((row) => row.id === notification.orderId); return <div key={notification.id}><span><b>投递失败</b>{order?.requestNo} → @{admin?.username}</span><button className="plain-button" onClick={() => { setState(retryTgAdminNotification(state, notification.id, nowIso).business); setToast("通知已重新投递"); }}>重试通知</button></div>; })}</section>
+    </div>
+    {editing && <TgAdminEditor
+      account={editing === "NEW" ? null : editing}
+      onClose={() => setEditing(null)}
+      onSave={(draft) => {
+        try {
+          if (editing === "NEW") {
+            const created = createTgAdminAccount(state, draft, nowIso);
+            let business = created.business;
+            if (created.admin.enabled && created.admin.notifyNewOrders) {
+              business = backfillActiveNotificationsForAdmin(
+                business,
+                created.admin.id,
+                nowIso,
+              ).business;
+            }
+            setState(business);
+            setToast("TG管理员已绑定");
+          } else {
+            updateAccount(editing, draft);
+          }
+          setEditing(null);
+        } catch (error) {
+          setToast(error instanceof Error ? error.message : "TG管理员保存失败");
+        }
+      }}
+    />}
+  </aside></div>;
+}
+
+function TgAdminEditor({
+  account,
+  onClose,
+  onSave,
+}: {
+  account: TgAdminAccount | null;
+  onClose: () => void;
+  onSave: (draft: TgAdminDraft) => void;
+}) {
+  const [draft, setDraft] = useState<TgAdminDraft>({
+    tgUserId: account?.tgUserId ?? "",
+    username: account?.username ?? "",
+    displayName: account?.displayName ?? "",
+    backendOperator: account?.backendOperator ?? "",
+    enabled: account?.enabled ?? true,
+    notifyNewOrders: account?.notifyNewOrders ?? true,
+  });
+  const changeText = (field: keyof TgAdminDraft, value: string) => {
+    setDraft((current) => ({ ...current, [field]: value }));
+  };
+  return <div className="tg-admin-editor"><header><div><h3>{account ? "编辑管理员" : "新增管理员"}</h3><p>TG User ID 与后台操作员均不可重复</p></div><button className="icon-button" onClick={onClose}><X size={17} /></button></header><div className="form-grid"><label><span>TG 用户名</span><input aria-label="TG 用户名" value={draft.username} onChange={(event) => changeText("username", event.target.value)} placeholder="例如 vast_admin" /></label><label><span>TG User ID</span><input aria-label="TG User ID" value={draft.tgUserId} onChange={(event) => changeText("tgUserId", event.target.value)} placeholder="Telegram 数字 ID" /></label><label><span>显示名称</span><input aria-label="显示名称" value={draft.displayName} onChange={(event) => changeText("displayName", event.target.value)} /></label><label><span>后台操作员</span><input aria-label="后台操作员" value={draft.backendOperator} onChange={(event) => changeText("backendOperator", event.target.value)} /></label><label className="switch-field"><span>新订单通知</span><button aria-pressed={draft.notifyNewOrders} className={`switch ${draft.notifyNewOrders ? "on" : ""}`} onClick={() => setDraft((current) => ({ ...current, notifyNewOrders: !current.notifyNewOrders }))}><i /></button></label><label className="switch-field"><span>账号启用</span><button aria-pressed={draft.enabled} className={`switch ${draft.enabled ? "on" : ""}`} onClick={() => setDraft((current) => ({ ...current, enabled: !current.enabled }))}><i /></button></label></div><div className="modal-actions"><button className="plain-button" onClick={onClose}>取消</button><button className="primary-button" onClick={() => onSave(draft)}>保存管理员</button></div></div>;
 }
 
 function PackagesPage({ state, setState, setToast }: any) {

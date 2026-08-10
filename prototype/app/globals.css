@@ -188,6 +188,27 @@ input:focus, select:focus, textarea:focus { border-color: #73aaf1; box-shadow: 0
 .code-order-detail { width: min(780px, 70vw); }
 .code-order-detail .drawer-body { padding-bottom: 10px; }
 .code-order-detail .drawer-footer { display: block; }
+.tg-admin-settings-drawer { width: min(1040px, 84vw); }
+.tg-admin-settings-drawer h2 { font-family: inherit; color: #253648; }
+.tg-admin-toolbar { margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.tg-admin-toolbar strong, .tg-admin-toolbar span { display: block; }
+.tg-admin-toolbar span { margin-top: 3px; color: #8b97a4; font-size: 11px; }
+.tg-admin-table table { min-width: 920px; }
+.tg-admin-actions { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+.tg-admin-actions button { padding: 0; border: 0; background: transparent; color: #317fe7; font-size: 11px; }
+.tg-admin-actions button.danger { color: #d9565f; }
+.tg-delivery-section { margin-top: 18px; padding: 14px; border: 1px solid #e6ebf0; border-radius: 7px; background: #fbfcfd; }
+.tg-delivery-section h3 { margin: 0 0 10px; font-size: 13px; }
+.tg-delivery-section > p { margin: 0; color: #8b97a4; font-size: 11px; }
+.tg-delivery-section > div { padding: 9px 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #edf0f3; }
+.tg-delivery-section > div span { display: flex; gap: 10px; color: #647281; font-size: 11px; }
+.tg-delivery-section > div b { color: #d9565f; }
+.tg-admin-editor { position: absolute; inset: 70px 40px auto; z-index: 2; padding: 18px; border: 1px solid #dce3ea; border-radius: 9px; background: #fff; box-shadow: 0 16px 45px rgb(30 48 68 / 22%); }
+.tg-admin-editor > header { margin-bottom: 16px; display: flex; align-items: flex-start; justify-content: space-between; }
+.tg-admin-editor h3, .tg-admin-editor p { margin: 0; }
+.tg-admin-editor p { margin-top: 4px; color: #8b97a4; font-size: 11px; }
+.switch-field { min-height: 52px; display: flex !important; align-items: center; justify-content: space-between; }
+.tg-admin-editor .modal-actions { margin-top: 16px; display: flex; justify-content: flex-end; gap: 8px; }
 .code-order-process-form { width: 100%; display: grid; grid-template-columns: minmax(150px, 1fr) auto minmax(190px, 1.2fr) auto; align-items: end; gap: 9px; }
 .code-order-process-form label > span { display: block; margin-bottom: 6px; color: #697581; font-size: 11px; }
 .code-order-process-form label > span b { color: var(--danger); }

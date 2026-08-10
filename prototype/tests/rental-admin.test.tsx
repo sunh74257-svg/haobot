@@ -270,7 +270,9 @@ test("resource management exposes the complete verification code order queue saf
   const state = createPrototypeState();
   const lockedOrder = state.verificationCodeOrders.find((order) => order.id === 202);
   assert.ok(lockedOrder);
-  lockedOrder.handler = "alice";
+  lockedOrder.handler = "2";
+  lockedOrder.claimedBy = "2";
+  lockedOrder.timeline[0].adminId = 2;
   const harness = await renderRentalAdminWithPersistedState(state);
   try {
     await clickButton(harness.renderer.root, "号码资源管理");
@@ -338,6 +340,35 @@ test("resource management exposes the complete verification code order queue saf
   }
 });
 
+test("verification queue exposes TG administrator settings and Bot entries", async () => {
+  const harness = await renderRentalAdminWithPersistedState(createPrototypeState());
+  try {
+    await clickButton(harness.renderer.root, "号码资源管理");
+    await clickButtonContaining(harness.renderer.root, "收码订单");
+    await clickButton(harness.renderer.root, "TG管理员设置");
+    const rendered = textContent(harness.renderer.root);
+    for (const label of [
+      "TG管理员设置",
+      "TG 用户名",
+      "TG User ID",
+      "显示名称",
+      "后台操作员",
+      "新订单通知",
+      "账号启用",
+      "编辑",
+      "打开私聊",
+      "解除绑定",
+    ]) {
+      assert.match(rendered, new RegExp(label));
+    }
+    assert.match(rendered, /vast_admin/);
+    assert.match(rendered, /luna_ops/);
+    assert.match(rendered, /quiet_ops/);
+  } finally {
+    await harness.unmountAndRestoreWindow();
+  }
+});
+
 test("vast claims and completes a verification code order exactly once", async () => {
   const VerificationCodeOrdersPage = RentalAdminModule.VerificationCodeOrdersPage;
   assert.equal(typeof VerificationCodeOrdersPage, "function");
@@ -379,7 +410,9 @@ test("vast claims and completes a verification code order exactly once", async (
     claimed.status,
     "PROCESSING",
   );
-  assert.equal(claimed.handler, "vast");
+  assert.equal(claimed.handler, "1");
+  assert.equal(claimed.claimedBy, "1");
+  assert.equal(claimed.timeline.at(-1)?.source, "WEB_ADMIN");
 
   await changeField(renderer.root, "验证码", "12a34");
   await clickButton(renderer.root, "提交验证码");
@@ -416,7 +449,7 @@ test("verification code failure requires a reason and uses the domain transition
 
   const initialState = createPrototypeState();
   const processing = initialState.verificationCodeOrders.find(
-    (order) => order.status === "PROCESSING" && order.handler === "vast",
+    (order) => order.status === "PROCESSING" && order.handler === "1",
   );
   assert.ok(processing);
   let latestState = initialState;
