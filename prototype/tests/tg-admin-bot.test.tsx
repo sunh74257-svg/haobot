@@ -119,6 +119,12 @@ test("first TG administrator claim wins and the owner completes with a masked hi
   assert.equal(completed?.status, "COMPLETED");
   assert.equal(completed?.maskedCode, "72•••4");
   assert.equal(completed?.timeline.at(-1)?.source, "TG_ADMIN_BOT");
+  assert.equal(
+    findOrder(renderer.root, 201).findByProps({
+      "aria-label": "管理员验证码",
+    }).props.value,
+    "",
+  );
   assert.doesNotMatch(textContent(renderer.root), /729184/);
   assert.match(textContent(renderer.root), /72•••4/);
 

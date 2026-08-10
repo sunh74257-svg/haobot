@@ -547,15 +547,13 @@ function PanelHeader({ title, subtitle, action, onAction }: { title: string; sub
 }
 
 function ResourceManagementPage({ state, setState, setToast, navigate, nowIso, focusCodeOrderId = null, onCodeOrderFocusConsumed, onOpenAdminBot }: ResourceManagementPageProps) {
-  const [tab, setTab] = useState<ResourceTab>("numbers");
+  const [tab, setTab] = useState<ResourceTab>(
+    focusCodeOrderId === null ? "numbers" : "codeOrders",
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const availableCount = state.numbers.filter((number: any) => number.status === "AVAILABLE").length;
   const enabledPackages = state.packages.filter((item: any) => item.enabled).length;
   const codeOrders = state.verificationCodeOrders as VerificationCodeOrder[];
-
-  useEffect(() => {
-    if (focusCodeOrderId !== null) setTab("codeOrders");
-  }, [focusCodeOrderId]);
 
   return (
     <>
