@@ -403,30 +403,42 @@ function isVerificationCodeOrderRow(row) {
 
   const hasProcessing = isNonEmptyString(row.handler) &&
     isTimestamp(row.processingAt);
+  const hasValidProcessingOrder = hasProcessing &&
+    timestampValue(row.requestedAt) <= timestampValue(row.processingAt) &&
+    timestampValue(row.processingAt) < timestampValue(row.expiresAt);
   const hasNoResult = row.completedAt === null && row.failedAt === null &&
     row.verificationCode === null && row.maskedCode === null &&
     row.failureReason === null;
   if (row.status === "PENDING") {
     return row.handler === null && row.processingAt === null && hasNoResult;
   }
-  if (row.status === "PROCESSING") return hasProcessing && hasNoResult;
+  if (row.status === "PROCESSING") {
+    return hasValidProcessingOrder && hasNoResult;
+  }
   if (row.status === "COMPLETED") {
     const expectedMaskedCode = hasVerificationCode
       ? `${row.verificationCode.slice(0, 2)}${
         "•".repeat(row.verificationCode.length - 3)
       }${row.verificationCode.at(-1)}`
       : null;
-    return hasProcessing && isTimestamp(row.completedAt) &&
+    return hasValidProcessingOrder && isTimestamp(row.completedAt) &&
+      timestampValue(row.processingAt) <= timestampValue(row.completedAt) &&
+      timestampValue(row.completedAt) < timestampValue(row.expiresAt) &&
       row.failedAt === null && hasVerificationCode && hasMaskedCode &&
       row.maskedCode === expectedMaskedCode && row.failureReason === null;
   }
   if (row.status === "FAILED") {
-    return hasProcessing && row.completedAt === null &&
-      isTimestamp(row.failedAt) && row.verificationCode === null &&
+    return hasValidProcessingOrder && row.completedAt === null &&
+      isTimestamp(row.failedAt) &&
+      timestampValue(row.processingAt) <= timestampValue(row.failedAt) &&
+      timestampValue(row.failedAt) < timestampValue(row.expiresAt) &&
+      row.verificationCode === null &&
       row.maskedCode === null && isNonEmptyString(row.failureReason);
   }
-  return ((row.handler === null && row.processingAt === null) || hasProcessing) &&
-    hasNoResult;
+  return (
+    (row.handler === null && row.processingAt === null) ||
+    hasValidProcessingOrder
+  ) && hasNoResult;
 }
 
 function hasValidVerificationCodeCollections(business) {
@@ -892,7 +904,10 @@ function isValidClientState(client, business) {
     (client.activeCodeOrderId === null ||
       (Number.isInteger(client.activeCodeOrderId) &&
         business.verificationCodeOrders.some(
-          (order) => order.id === client.activeCodeOrderId,
+          (order) =>
+            order.id === client.activeCodeOrderId &&
+            order.userId === client.userId &&
+            order.rentalId === client.activeRentalId,
         )));
 }
 
@@ -1581,7 +1596,10 @@ export function synchronizeClientVerificationCode(
   clientState,
 ) {
   const order = businessState.verificationCodeOrders?.find(
-    (item) => item.id === clientState.activeCodeOrderId,
+    (item) =>
+      item.id === clientState.activeCodeOrderId &&
+      item.userId === clientState.userId &&
+      item.rentalId === clientState.activeRentalId,
   );
   if (!order) return clientState;
 

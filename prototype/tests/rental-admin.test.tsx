@@ -294,6 +294,22 @@ test("resource management exposes the complete verification code order queue saf
     ]) {
       assert.match(rendered, new RegExp(column));
     }
+    const headers = harness.renderer.root
+      .findByProps({ className: "code-order-table" })
+      .findAllByType("th")
+      .map(textContent);
+    assert.deepEqual(headers, [
+      "收码订单号",
+      "完整号码",
+      "用户名 / UID",
+      "租赁订单号",
+      "套餐 / 剩余次数",
+      "申请时间",
+      "剩余处理时间",
+      "状态",
+      "处理人",
+      "操作",
+    ]);
     assert.match(rendered, /GYCODE20260720042700203/);
     assert.match(rendered, /78•••1/);
     assert.doesNotMatch(rendered, /783921/);
@@ -311,17 +327,19 @@ test("resource management exposes the complete verification code order queue saf
           ["COMPLETED", "EXPIRED", "FAILED"].includes(order.status),
       );
     }
+    await clickOrderAction(
+      harness.renderer.root,
+      "GYCODE20260720042700203",
+      "查看详情",
+    );
+    assert.doesNotMatch(textContent(harness.renderer.root), /783921/);
   } finally {
     await harness.unmountAndRestoreWindow();
   }
 });
 
 test("vast claims and completes a verification code order exactly once", async () => {
-  const VerificationCodeOrdersPage = (
-    RentalAdminModule as typeof RentalAdminModule & {
-      VerificationCodeOrdersPage?: React.ComponentType<any>;
-    }
-  ).VerificationCodeOrdersPage;
+  const VerificationCodeOrdersPage = RentalAdminModule.VerificationCodeOrdersPage;
   assert.equal(typeof VerificationCodeOrdersPage, "function");
 
   const initialState = createPrototypeState();
@@ -393,11 +411,7 @@ test("vast claims and completes a verification code order exactly once", async (
 });
 
 test("verification code failure requires a reason and uses the domain transition", async () => {
-  const VerificationCodeOrdersPage = (
-    RentalAdminModule as typeof RentalAdminModule & {
-      VerificationCodeOrdersPage?: React.ComponentType<any>;
-    }
-  ).VerificationCodeOrdersPage;
+  const VerificationCodeOrdersPage = RentalAdminModule.VerificationCodeOrdersPage;
   assert.equal(typeof VerificationCodeOrdersPage, "function");
 
   const initialState = createPrototypeState();

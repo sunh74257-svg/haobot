@@ -420,23 +420,55 @@ test("migrates version 6 by adding empty code-order state without losing data", 
 });
 
 test("version 7 persists a valid active code order reference", () => {
-  const business = createPrototypeState();
-  assert.ok(Array.isArray(business.verificationCodeOrders));
-  const activeOrder = business.verificationCodeOrders.find(
-    (order) => order.status === "PENDING",
+  const paid = createPaidClientRental();
+  const requested = telegramClientState.startClientVerificationCodeRequest(
+    paid.business,
+    paid.client,
+    paid.order.id,
+    "2026-07-30T08:30:40Z",
   );
   const client = {
-    ...createTelegramClientState(),
-    activeCodeOrderId: activeOrder.id,
+    ...requested.client,
+    activeRentalId: requested.order.rentalId,
+    activeCodeOrderId: requested.order.id,
   };
 
   const restored = loadPersistedPrototype(
-    serializePrototype(business, client),
+    serializePrototype(requested.business, client),
     createPrototypeState(),
     createTelegramClientState(),
   );
 
-  assert.equal(restored.client.activeCodeOrderId, activeOrder.id);
+  assert.equal(restored.client.activeCodeOrderId, requested.order.id);
+});
+
+test("version 7 rejects an active code order owned by another user or rental", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const business = createPrototypeState();
+  const foreignOrder = business.verificationCodeOrders.find(
+    (order) => order.status === "PENDING",
+  );
+  const foreignUser = {
+    ...createTelegramClientState(),
+    activeRentalId: foreignOrder.rentalId,
+    activeCodeOrderId: foreignOrder.id,
+  };
+  const foreignRental = {
+    ...foreignUser,
+    activeRentalId: foreignOrder.rentalId + 1,
+  };
+
+  for (const client of [foreignUser, foreignRental]) {
+    assert.deepEqual(
+      loadPersistedPrototype(
+        serializePrototype(business, client),
+        fallbackBusiness,
+        fallbackClient,
+      ),
+      { business: fallbackBusiness, client: fallbackClient },
+    );
+  }
 });
 
 test("version 7 rejects malformed code orders and dangling active references", () => {
@@ -523,6 +555,35 @@ test("version 7 rejects code orders whose expiry is not exactly five minutes", (
     business: fallbackBusiness,
     client: fallbackClient,
   });
+});
+
+test("version 7 rejects invalid verification code timestamp ordering", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const cases = [
+    ["PROCESSING", "processingAt", "2026-07-30T08:22:59Z"],
+    ["PROCESSING", "processingAt", "2026-07-30T08:28:00Z"],
+    ["COMPLETED", "completedAt", "2026-07-20T04:27:59Z"],
+    ["COMPLETED", "completedAt", "2026-07-20T04:32:00Z"],
+    ["FAILED", "failedAt", "2026-07-30T08:05:59Z"],
+    ["FAILED", "failedAt", "2026-07-30T08:10:00Z"],
+  ];
+
+  for (const [status, field, value] of cases) {
+    const business = createPrototypeState();
+    business.verificationCodeOrders.find(
+      (order) => order.status === status,
+    )[field] = value;
+    assert.deepEqual(
+      loadPersistedPrototype(
+        serializePrototype(business, createTelegramClientState()),
+        fallbackBusiness,
+        fallbackClient,
+      ),
+      { business: fallbackBusiness, client: fallbackClient },
+      `${status}.${field}=${value} must be rejected`,
+    );
+  }
 });
 
 test("migrates legitimate v4 float tails into exact v5 cents", () => {
@@ -2685,6 +2746,48 @@ test("completed order delivers the full code exactly once to client usage", () =
   assert.equal(secondSync.usageRecords.length, 1);
   assert.equal(record.codeOrderId, requested.order.id);
   assert.equal(record.verificationCode, "68392");
+});
+
+test("client synchronization never exposes a code from another user or rental", () => {
+  const { synchronizeClientVerificationCode } = manualCodeClientApi();
+  const paid = createPaidClientRental();
+  const requested = telegramClientState.startClientVerificationCodeRequest(
+    paid.business,
+    paid.client,
+    paid.order.id,
+    "2026-07-30T08:30:40Z",
+  );
+  const claimed = claimVerificationCodeOrder(
+    requested.business,
+    requested.order.id,
+    "vast",
+    "2026-07-30T08:31:00Z",
+  );
+  const completed = completeVerificationCodeOrder(
+    claimed,
+    requested.order.id,
+    "vast",
+    "68392",
+    "2026-07-30T08:32:00Z",
+  );
+  const wrongRentalClient = {
+    ...requested.client,
+    activeRentalId: requested.order.rentalId + 1,
+  };
+  const foreignBusiness = structuredClone(completed);
+  foreignBusiness.verificationCodeOrders.find(
+    (order) => order.id === requested.order.id,
+  ).userId = "TG_FOREIGN";
+
+  for (const [business, client] of [
+    [completed, wrongRentalClient],
+    [foreignBusiness, requested.client],
+  ]) {
+    const synchronized = synchronizeClientVerificationCode(business, client);
+    assert.deepEqual(synchronized, client);
+    assert.equal(synchronized.lastVerificationCode, undefined);
+    assert.deepEqual(synchronized.usageRecords, []);
+  }
 });
 
 test("failed order does not add usage and retry creates a new request", () => {

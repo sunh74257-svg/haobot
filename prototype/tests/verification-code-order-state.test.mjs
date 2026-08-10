@@ -370,6 +370,17 @@ test("failure requires the claiming administrator and a non-empty reason", () =>
       failVerificationCodeOrder(
         claimed,
         created.order.id,
+        "other",
+        "无法识别",
+        now,
+      ),
+    /其他管理员/,
+  );
+  assert.throws(
+    () =>
+      failVerificationCodeOrder(
+        claimed,
+        created.order.id,
         "vast",
         "   ",
         now,
@@ -385,9 +396,11 @@ test("failure requires the claiming administrator and a non-empty reason", () =>
     now,
   );
   const order = failed.verificationCodeOrders[0];
+  const rental = failed.rentals.find((row) => row.id === 101);
   assert.equal(order.status, "FAILED");
   assert.equal(order.failedAt, now);
   assert.equal(order.failureReason, "无法识别");
+  assert.equal(rental.usedUsageCount, 1);
   assert.throws(
     () =>
       failVerificationCodeOrder(
@@ -399,6 +412,33 @@ test("failure requires the claiming administrator and a non-empty reason", () =>
       ),
     /收码订单已结束/,
   );
+});
+
+test("unlimited completion records successful usage without a deduction", () => {
+  const state = createState();
+  const created = createVerificationCodeOrder(
+    state,
+    105,
+    "TG82019818",
+    now,
+  );
+  const claimed = claimVerificationCodeOrder(
+    created.business,
+    created.order.id,
+    "vast",
+    now,
+  );
+  const completed = completeVerificationCodeOrder(
+    claimed,
+    created.order.id,
+    "vast",
+    "68392",
+    now,
+  );
+  const rental = completed.rentals.find((row) => row.id === 105);
+
+  assert.equal(rental.usedUsageCount, 12);
+  assert.equal(rental.usageRecords.at(-1).deducted, false);
 });
 
 test("filters request number, phone, user, and status then sorts newest first", () => {

@@ -48,6 +48,22 @@ type TelegramClientState = ReturnType<typeof createTelegramClientState> & {
   lastUserMessage?: string;
   lastVerificationCode?: string;
 };
+type VerificationCodeOrder = {
+  id: number;
+  rentalId: number;
+  requestNo: string;
+  status: "PENDING" | "PROCESSING" | "COMPLETED" | "EXPIRED" | "FAILED";
+  expiresAt: string;
+  completedAt: string | null;
+  failureReason: string | null;
+};
+type VerificationNumber = { phoneNumber?: string };
+type VerificationRental = {
+  totalUsageCount: number | null;
+  usedUsageCount: number;
+  packageMode: "LIMITED" | "UNLIMITED";
+};
+type SceneNavigation = (scene: string, label: string) => void;
 
 type ClientProps = {
   businessState: any;
@@ -92,7 +108,10 @@ function countdownLabel(seconds: number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function hasCodeDeliveryChanged(current: any, next: any) {
+function hasCodeDeliveryChanged(
+  current: { scene: string; lastVerificationCode?: string; usageRecords: readonly unknown[] },
+  next: { scene: string; lastVerificationCode?: string; usageRecords: readonly unknown[] },
+) {
   return next.scene !== current.scene ||
     next.lastVerificationCode !== current.lastVerificationCode ||
     next.usageRecords.length !== current.usageRecords.length;
@@ -733,7 +752,13 @@ export function CodeWaitingScene({
   nowIso,
   onRefresh,
   onNavigate,
-}: any) {
+}: {
+  number?: VerificationNumber;
+  order: VerificationCodeOrder;
+  nowIso: string;
+  onRefresh: () => void;
+  onNavigate: SceneNavigation;
+}) {
   const statusLabel = order.status === "PROCESSING"
     ? "后台处理中"
     : "待后台处理";
@@ -764,10 +789,20 @@ export function CodeSuccessScene({
   number,
   code,
   nowIso,
+  receivedAt,
   onCopy,
   onAgain,
   onNavigate,
-}: any) {
+}: {
+  rental: VerificationRental;
+  number?: VerificationNumber;
+  code: string;
+  nowIso: string;
+  receivedAt: string | null;
+  onCopy: (value: string) => void;
+  onAgain: () => void;
+  onNavigate: SceneNavigation;
+}) {
   const remaining =
     rental.totalUsageCount == null
       ? null
@@ -787,7 +822,7 @@ export function CodeSuccessScene({
       <p>号码：{number?.phoneNumber}</p>
       <div className="tg-verification-code">{code}</div>
       <p>请勿将验证码泄露给任何人。</p>
-      <p>接收时间：{dateLabel(nowIso)}</p>
+      <p>接收时间：{dateLabel(receivedAt)}</p>
       {remaining == null ? (
         <p>当前为无限次套餐，累计使用 {rental.usedUsageCount} 次。</p>
       ) : (
@@ -805,7 +840,12 @@ export function CodeFailedScene({
   nowIso,
   onRetry,
   onNavigate,
-}: any) {
+}: {
+  order: Pick<VerificationCodeOrder, "requestNo" | "status" | "failureReason">;
+  nowIso: string;
+  onRetry: () => void;
+  onNavigate: SceneNavigation;
+}) {
   const expired = order.status === "EXPIRED";
   return (
     <BotMessage
@@ -1004,8 +1044,10 @@ export default function TelegramClientPrototype({
   const activeRental = businessState.rentals.find(
     (item: any) => item.id === clientState.activeRentalId,
   );
-  const activeCodeOrder = businessState.verificationCodeOrders?.find(
-    (item: any) => item.id === clientState.activeCodeOrderId,
+  const activeCodeOrder = (
+    businessState.verificationCodeOrders as VerificationCodeOrder[] | undefined
+  )?.find(
+    (item) => item.id === clientState.activeCodeOrderId,
   );
   const currentUser = getUserById(businessState, clientState.userId);
   const userDetail = getUserDetail(businessState, clientState.userId);
@@ -1686,8 +1728,9 @@ export default function TelegramClientPrototype({
               number={businessState.numbers.find(
                 (item: any) => item.id === activeRental.numberId,
               )}
-              code={clientState.lastVerificationCode}
+              code={clientState.lastVerificationCode ?? ""}
               nowIso={nowIso}
+              receivedAt={activeCodeOrder?.completedAt ?? null}
               onCopy={copyValue}
               onAgain={() => navigate("CODE_CONFIRM", "获取验证码")}
               onNavigate={navigate}

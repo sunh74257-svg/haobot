@@ -23,6 +23,9 @@ import {
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 const nowIso = "2026-07-30T08:25:40Z";
+type TelegramClientTestState = React.ComponentProps<
+  typeof TelegramClientPrototype
+>["clientState"];
 
 const detail = {
   user: {
@@ -136,7 +139,7 @@ test("recharge history renders pending and successful recharge orders", () => {
 function telegramClientScene(name: string) {
   const scene = (TelegramClientScenes as Record<string, unknown>)[name];
   assert.equal(typeof scene, "function", `${name} must be exported for rendering`);
-  return scene as (props: any) => ReactElement;
+  return scene as (props: Record<string, unknown>) => ReactElement;
 }
 
 function textContent(node: TestRenderer.ReactTestInstance): string {
@@ -159,7 +162,7 @@ function findButtonByText(
 function clientForCodeOrder(
   business: ReturnType<typeof createPrototypeState>,
   status: "PENDING" | "COMPLETED",
-) {
+): TelegramClientTestState {
   const order = business.verificationCodeOrders.find(
     (item) => item.status === status,
   );
@@ -185,7 +188,7 @@ function clientForCodeOrder(
           }],
         }
       : {}),
-  };
+  } as unknown as TelegramClientTestState;
 }
 
 function CodeClientHarness({
@@ -194,11 +197,13 @@ function CodeClientHarness({
   replacementBusiness,
 }: {
   initialBusiness: ReturnType<typeof createPrototypeState>;
-  initialClient: any;
+  initialClient: TelegramClientTestState;
   replacementBusiness?: ReturnType<typeof createPrototypeState>;
 }) {
   const [business, setBusiness] = React.useState(initialBusiness);
-  const [client, setClient] = React.useState<any>(initialClient);
+  const [client, setClient] = React.useState<TelegramClientTestState>(
+    initialClient,
+  );
   return (
     <>
       <TelegramClientPrototype
@@ -295,7 +300,7 @@ test("pending and processing waiting scenes show request status and real countdo
   assert.match(processing, /01:30/);
 });
 
-test("completed scene renders the full verification code", () => {
+test("completed scene renders the full code with its stable completion time", () => {
   const CodeSuccessScene = telegramClientScene("CodeSuccessScene");
   const markup = renderToStaticMarkup(CodeSuccessScene({
     rental: {
@@ -306,12 +311,15 @@ test("completed scene renders the full verification code", () => {
     number: { phoneNumber: "+888 0000 0001" },
     code: "68392",
     nowIso,
+    receivedAt: "2026-07-30T08:20:00Z",
     onCopy: () => {},
     onAgain: () => {},
     onNavigate: () => {},
   }));
 
   assert.match(markup, /68392/);
+  assert.match(markup, /2026-07-30 08:20/);
+  assert.doesNotMatch(markup, /2026-07-30 08:25/);
 });
 
 test("failed scene explains no deduction and offers retry", () => {
@@ -387,6 +395,14 @@ test("mounted waiting client automatically receives a completed business result"
     (item) => item.status === "PENDING",
   );
   assert.ok(pending);
+  const rental = business.rentals.find((item) => item.id === pending.rentalId);
+  const demoUser = business.users.find((item) => item.userId === "TG88800001");
+  assert.ok(rental);
+  assert.ok(demoUser);
+  rental.userId = demoUser.userId;
+  rental.userName = demoUser.userName;
+  pending.userId = demoUser.userId;
+  pending.userName = demoUser.userName;
   const client = clientForCodeOrder(business, "PENDING");
   const claimed = claimVerificationCodeOrder(
     business,

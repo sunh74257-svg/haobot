@@ -63,6 +63,39 @@ import UserAdminPage from "./user-admin";
 type PageKey = "overview" | "resources" | "rentals" | "users";
 type ResourceTab = "numbers" | "codeOrders" | "packages";
 type BusinessState = ReturnType<typeof createPrototypeState>;
+type VerificationCodeOrder = {
+  id: number;
+  requestNo: string;
+  rentalId: number;
+  numberId: number;
+  userId: string;
+  userName: string;
+  status: "PENDING" | "PROCESSING" | "COMPLETED" | "EXPIRED" | "FAILED";
+  requestedAt: string;
+  expiresAt: string;
+  handler: string | null;
+  processingAt: string | null;
+  completedAt: string | null;
+  failedAt: string | null;
+  maskedCode: string | null;
+  failureReason: string | null;
+};
+type VerificationNumber = { id: number; phoneNumber: string };
+type VerificationRental = {
+  id: number;
+  orderNo: string;
+  rentalNo?: string | null;
+  packageNameSnapshot?: string | null;
+  packageMode: "LIMITED" | "UNLIMITED";
+  totalUsageCount: number | null;
+  usedUsageCount: number;
+};
+type VerificationCodeOrdersPageProps = {
+  state: BusinessState;
+  setState: React.Dispatch<React.SetStateAction<BusinessState>>;
+  setToast: (message: string) => void;
+  nowIso: string;
+};
 type RentalsPageProps = {
   state: BusinessState;
   setState: React.Dispatch<React.SetStateAction<BusinessState>>;
@@ -449,6 +482,7 @@ function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }:
   const [tab, setTab] = useState<ResourceTab>("numbers");
   const availableCount = state.numbers.filter((number: any) => number.status === "AVAILABLE").length;
   const enabledPackages = state.packages.filter((item: any) => item.enabled).length;
+  const codeOrders = state.verificationCodeOrders as VerificationCodeOrder[];
 
   return (
     <>
@@ -462,8 +496,8 @@ function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }:
         <button className={tab === "codeOrders" ? "active" : ""} onClick={() => setTab("codeOrders")}>
           <Clock3 size={17} />
           <span>收码订单</span>
-          <b>{state.verificationCodeOrders.length}</b>
-          <small>{state.verificationCodeOrders.filter((order: any) => ["PENDING", "PROCESSING"].includes(order.status)).length} 个待处理</small>
+          <b>{codeOrders.length}</b>
+          <small>{codeOrders.filter((order) => ["PENDING", "PROCESSING"].includes(order.status)).length} 个待处理</small>
         </button>
         <button className={tab === "packages" ? "active" : ""} onClick={() => setTab("packages")}>
           <Settings2 size={17} />
@@ -579,32 +613,43 @@ const verificationCodeOrderStatusLabel: Record<string, string> = {
   FAILED: "处理失败",
 };
 
-function VerificationCodeOrderStatus({ order }: any) {
+function VerificationCodeOrderStatus({ order }: { order: VerificationCodeOrder }) {
   return <span className={`status-pill status-${order.status.toLowerCase()}`}><i />{verificationCodeOrderStatusLabel[order.status] ?? order.status}</span>;
 }
 
-function getRentalUsageLabel(rental: any) {
+function getRentalUsageLabel(rental?: VerificationRental | null) {
   if (!rental) return "—";
-  if (rental.packageMode === "UNLIMITED") return "不限次数";
-  return `剩余 ${Math.max(0, rental.totalUsageCount - rental.usedUsageCount)} 次`;
+  const totalUsageCount = rental.totalUsageCount;
+  if (rental.packageMode === "UNLIMITED" || totalUsageCount === null) {
+    return "不限次数";
+  }
+  return `剩余 ${Math.max(0, totalUsageCount - rental.usedUsageCount)} 次`;
 }
 
-export function VerificationCodeOrdersPage({ state, setState, setToast, nowIso }: any) {
+export function VerificationCodeOrdersPage({
+  state,
+  setState,
+  setToast,
+  nowIso,
+}: VerificationCodeOrdersPageProps) {
   const [keyword, setKeyword] = useState("");
   const [status, setStatus] = useState("");
   const [applied, setApplied] = useState({ keyword: "", status: "" });
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const orders = filterVerificationCodeOrders(state.verificationCodeOrders, state.numbers, applied);
-  const selected = state.verificationCodeOrders.find((order: any) => order.id === selectedId) ?? null;
+  const codeOrders = state.verificationCodeOrders as VerificationCodeOrder[];
+  const numbers = state.numbers as VerificationNumber[];
+  const rentals = state.rentals as VerificationRental[];
+  const orders = filterVerificationCodeOrders(codeOrders, numbers, applied) as VerificationCodeOrder[];
+  const selected = codeOrders.find((order) => order.id === selectedId) ?? null;
   const today = nowIso.slice(0, 10);
   const metrics = [
-    ["待处理", state.verificationCodeOrders.filter((order: any) => order.status === "PENDING").length],
-    ["处理中", state.verificationCodeOrders.filter((order: any) => order.status === "PROCESSING").length],
-    ["今日完成", state.verificationCodeOrders.filter((order: any) => order.status === "COMPLETED" && order.completedAt?.slice(0, 10) === today).length],
-    ["已超时", state.verificationCodeOrders.filter((order: any) => order.status === "EXPIRED").length],
+    ["待处理", codeOrders.filter((order) => order.status === "PENDING").length],
+    ["处理中", codeOrders.filter((order) => order.status === "PROCESSING").length],
+    ["今日完成", codeOrders.filter((order) => order.status === "COMPLETED" && order.completedAt?.slice(0, 10) === today).length],
+    ["已超时", codeOrders.filter((order) => order.status === "EXPIRED").length],
   ];
 
-  const processOrder = (order: any) => {
+  const processOrder = (order: VerificationCodeOrder) => {
     if (order.status === "PROCESSING" && order.handler === "vast") {
       setSelectedId(order.id);
       return;
@@ -637,9 +682,9 @@ export function VerificationCodeOrdersPage({ state, setState, setToast, nowIso }
       <div className="table-wrap">
         <table className="code-order-table">
           <thead><tr><th>收码订单号</th><th>完整号码</th><th>用户名 / UID</th><th>租赁订单号</th><th>套餐 / 剩余次数</th><th>申请时间</th><th>剩余处理时间</th><th>状态</th><th>处理人</th><th className="sticky-action">操作</th></tr></thead>
-          <tbody>{orders.map((order: any) => {
-            const number = state.numbers.find((item: any) => item.id === order.numberId);
-            const rental = state.rentals.find((item: any) => item.id === order.rentalId);
+          <tbody>{orders.map((order) => {
+            const number = numbers.find((item) => item.id === order.numberId);
+            const rental = rentals.find((item) => item.id === order.rentalId);
             const active = ["PENDING", "PROCESSING"].includes(order.status);
             const canProcess = order.status === "PENDING" || (order.status === "PROCESSING" && order.handler === "vast");
             return <tr key={order.id}>
@@ -671,12 +716,28 @@ export function VerificationCodeOrdersPage({ state, setState, setToast, nowIso }
   </>;
 }
 
-function VerificationCodeOrderDrawer({ order, state, setState, setToast, nowIso, onClose, onProcess }: any) {
+function VerificationCodeOrderDrawer({
+  order,
+  state,
+  setState,
+  setToast,
+  nowIso,
+  onClose,
+  onProcess,
+}: VerificationCodeOrdersPageProps & {
+  order: VerificationCodeOrder;
+  onClose: () => void;
+  onProcess: () => void;
+}) {
   const [code, setCode] = useState("");
   const [failureReason, setFailureReason] = useState("");
-  const number = state.numbers.find((item: any) => item.id === order.numberId);
-  const rental = state.rentals.find((item: any) => item.id === order.rentalId);
-  const items: [string, any][] = [
+  const number = (state.numbers as VerificationNumber[]).find(
+    (item) => item.id === order.numberId,
+  );
+  const rental = (state.rentals as VerificationRental[]).find(
+    (item) => item.id === order.rentalId,
+  );
+  const items: [string, React.ReactNode][] = [
     ["收码订单号", order.requestNo],
     ["状态", verificationCodeOrderStatusLabel[order.status]],
     ["完整号码", number?.phoneNumber ?? "号码已删除"],
@@ -692,13 +753,21 @@ function VerificationCodeOrderDrawer({ order, state, setState, setToast, nowIso,
   if (order.status === "COMPLETED") items.push(["完成时间", dateTime(order.completedAt)], ["验证码", order.maskedCode || "—"]);
   if (order.status === "FAILED") items.push(["失败时间", dateTime(order.failedAt)], ["失败原因", order.failureReason]);
   if (order.status === "EXPIRED") items.push(["超时时间", dateTime(order.expiresAt)]);
-  const timeline = [
+  const timeline: Array<[string, string | null]> = [
     ["用户申请收码", order.requestedAt],
-    ...(order.processingAt ? [[`${order.handler} 已领取处理`, order.processingAt]] : []),
-    ...(order.status === "COMPLETED" ? [["验证码已提交", order.completedAt]] : []),
-    ...(order.status === "FAILED" ? [[`处理失败：${order.failureReason}`, order.failedAt]] : []),
-    ...(order.status === "EXPIRED" ? [["订单已超时", order.expiresAt]] : []),
   ];
+  if (order.processingAt) {
+    timeline.push([`${order.handler} 已领取处理`, order.processingAt]);
+  }
+  if (order.status === "COMPLETED") {
+    timeline.push(["验证码已提交", order.completedAt]);
+  }
+  if (order.status === "FAILED") {
+    timeline.push([`处理失败：${order.failureReason}`, order.failedAt]);
+  }
+  if (order.status === "EXPIRED") {
+    timeline.push(["订单已超时", order.expiresAt]);
+  }
 
   const complete = () => {
     try {
