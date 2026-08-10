@@ -149,6 +149,26 @@ test("verification code fixtures expose every status with valid relationships", 
   }
 });
 
+test("completed code fixture matches its single deducted rental usage", () => {
+  const state = createPrototypeState();
+  const order = state.verificationCodeOrders.find((row) => row.id === 203);
+  const rental = state.rentals.find((row) => row.id === order.rentalId);
+
+  assert.equal(rental.usedUsageCount, 1);
+  assert.equal(rental.usageRecords.length, 1);
+  assert.deepEqual(rental.usageRecords[0], {
+    id: 1,
+    platform: "Telegram",
+    receivedAt: "2026-07-20T04:30:00Z",
+    verificationCode: "78•••1",
+    codeOrderId: 203,
+    deducted: true,
+    result: "SUCCESS",
+  });
+  assert.equal(rental.usageRecords[0].receivedAt, order.completedAt);
+  assert.equal(rental.usageRecords[0].verificationCode, order.maskedCode);
+});
+
 test("filtered selections persist when number filters change", () => {
   const firstSelection = toggleFilteredSelection([], [1, 2], true);
   const secondSelection = toggleFilteredSelection(firstSelection, [3], true);

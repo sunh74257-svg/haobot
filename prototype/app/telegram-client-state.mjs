@@ -387,6 +387,7 @@ function isVerificationCodeOrderRow(row) {
     ) ||
     !isTimestamp(row.requestedAt) ||
     !isTimestamp(row.expiresAt) ||
+    timestampValue(row.expiresAt) - timestampValue(row.requestedAt) !== 300_000 ||
     !(row.handler === null || isNonEmptyString(row.handler)) ||
     !isNullableTimestamp(row.processingAt) ||
     !isNullableTimestamp(row.completedAt) ||
@@ -427,8 +428,12 @@ function isVerificationCodeOrderRow(row) {
 
 function hasValidVerificationCodeCollections(business) {
   const orders = business.verificationCodeOrders;
+  const activeOrders = orders.filter((order) =>
+    ["PENDING", "PROCESSING"].includes(order.status)
+  );
   if (!hasUniqueValues(orders, (order) => order.id) ||
-    !hasUniqueValues(orders, (order) => order.requestNo)) {
+    !hasUniqueValues(orders, (order) => order.requestNo) ||
+    !hasUniqueValues(activeOrders, (order) => order.rentalId)) {
     return false;
   }
   return orders.every((order) => {

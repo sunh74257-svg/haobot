@@ -474,6 +474,51 @@ test("version 7 rejects malformed code orders and dangling active references", (
   }
 });
 
+test("version 7 rejects two active code orders for the same rental", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const business = createPrototypeState();
+  const pending = business.verificationCodeOrders.find(
+    (order) => order.status === "PENDING",
+  );
+  business.verificationCodeOrders.push({
+    ...structuredClone(pending),
+    id: 999,
+    requestNo: "GYCODE20260730082500999",
+  });
+
+  const restored = loadPersistedPrototype(
+    serializePrototype(business, createTelegramClientState()),
+    fallbackBusiness,
+    fallbackClient,
+  );
+
+  assert.deepEqual(restored, {
+    business: fallbackBusiness,
+    client: fallbackClient,
+  });
+});
+
+test("version 7 rejects code orders whose expiry is not exactly five minutes", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const business = createPrototypeState();
+  business.verificationCodeOrders.find(
+    (order) => order.status === "PENDING",
+  ).expiresAt = "2026-07-30T09:24:00Z";
+
+  const restored = loadPersistedPrototype(
+    serializePrototype(business, createTelegramClientState()),
+    fallbackBusiness,
+    fallbackClient,
+  );
+
+  assert.deepEqual(restored, {
+    business: fallbackBusiness,
+    client: fallbackClient,
+  });
+});
+
 test("migrates legitimate v4 float tails into exact v5 cents", () => {
   const business = createPrototypeState();
   const user = business.users.find((row) => row.userId === CLIENT_USER_ID);
