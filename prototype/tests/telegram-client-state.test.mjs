@@ -32,11 +32,17 @@ import {
   getClientNumbers,
   loadPersistedPrototype,
   navigateClientScene,
-  receiveMockCode,
   settleClientRechargeOrder,
   serializePrototype,
   TELEGRAM_STATE_VERSION,
 } from "../app/telegram-client-state.mjs";
+import * as telegramClientState from "../app/telegram-client-state.mjs";
+import {
+  claimVerificationCodeOrder,
+  completeVerificationCodeOrder,
+  expireVerificationCodeOrders,
+  failVerificationCodeOrder,
+} from "../app/verification-code-order-state.mjs";
 
 function withoutFundClassification(transaction) {
   const legacyTransaction = { ...transaction };
@@ -2529,7 +2535,21 @@ test("fully discounted balance payment records a zero-value ledger row", () => {
   assert.equal(result.order.paymentStatus, "PAID");
 });
 
-test("successful code receipt consumes one limited quota and records usage", () => {
+function manualCodeClientApi() {
+  assert.equal(
+    typeof telegramClientState.startClientVerificationCodeRequest,
+    "function",
+    "manual verification-code requests must be exposed",
+  );
+  assert.equal(
+    typeof telegramClientState.synchronizeClientVerificationCode,
+    "function",
+    "admin results must synchronize back to the client",
+  );
+  return telegramClientState;
+}
+
+function createPaidClientRental() {
   const nowIso = "2026-07-30T08:25:40Z";
   const funded = fundClientBalance(createPrototypeState(), 100, nowIso);
   const pending = createPendingOrder(
@@ -2546,38 +2566,249 @@ test("successful code receipt consumes one limited quota and records usage", () 
     "BALANCE",
     nowIso,
   );
+  return paid;
+}
 
-  const result = receiveMockCode(
+test("manual code request creates one owned pending order and reuses it on duplicate click", () => {
+  const { startClientVerificationCodeRequest } = manualCodeClientApi();
+  const nowIso = "2026-07-30T08:30:40Z";
+  const paid = createPaidClientRental();
+
+  const first = startClientVerificationCodeRequest(
+    paid.business,
+    paid.client,
+    paid.order.id,
+    nowIso,
+  );
+  const again = startClientVerificationCodeRequest(
+    first.business,
+    first.client,
+    paid.order.id,
+    nowIso,
+  );
+
+  assert.equal(first.order.status, "PENDING");
+  assert.equal(first.client.activeRentalId, paid.order.id);
+  assert.equal(first.client.activeCodeOrderId, first.order.id);
+  assert.equal(first.client.scene, "CODE_WAITING");
+  assert.equal(again.order.id, first.order.id);
+  assert.equal(
+    again.business.verificationCodeOrders.filter(
+      (order) => order.rentalId === paid.order.id,
+    ).length,
+    1,
+  );
+  assert.equal(again.client.scene, "CODE_WAITING");
+});
+
+test("manual code request rejects a rental owned by another user", () => {
+  const { startClientVerificationCodeRequest } = manualCodeClientApi();
+
+  assert.throws(
+    () => startClientVerificationCodeRequest(
+      createPrototypeState(),
+      createTelegramClientState(),
+      101,
+      "2026-07-30T08:30:40Z",
+    ),
+    /无权操作该租赁/,
+  );
+});
+
+test("pending and processing orders keep the client waiting without usage", () => {
+  const {
+    startClientVerificationCodeRequest,
+    synchronizeClientVerificationCode,
+  } = manualCodeClientApi();
+  const paid = createPaidClientRental();
+  const requested = startClientVerificationCodeRequest(
     paid.business,
     paid.client,
     paid.order.id,
     "2026-07-30T08:30:40Z",
-    "68392",
   );
-  const rental = result.business.rentals.find(
-    (item) => item.id === paid.order.id,
+  const pendingClient = synchronizeClientVerificationCode(
+    requested.business,
+    requested.client,
+  );
+  const processingBusiness = claimVerificationCodeOrder(
+    requested.business,
+    requested.order.id,
+    "vast",
+    "2026-07-30T08:31:00Z",
+  );
+  const processingClient = synchronizeClientVerificationCode(
+    processingBusiness,
+    pendingClient,
   );
 
-  assert.equal(rental.usedUsageCount, 1);
-  assert.equal(rental.usageRecords.at(-1).verificationCode, "6•••2");
-  assert.equal(result.client.usageRecords.at(-1).verificationCode, "68392");
+  assert.equal(pendingClient.scene, "CODE_WAITING");
+  assert.equal(processingClient.scene, "CODE_WAITING");
+  assert.deepEqual(processingClient.usageRecords, []);
 });
 
-test("zero remaining quota blocks code receipt without releasing the number", () => {
+test("completed order delivers the full code exactly once to client usage", () => {
+  const {
+    startClientVerificationCodeRequest,
+    synchronizeClientVerificationCode,
+  } = manualCodeClientApi();
+  const paid = createPaidClientRental();
+  const requested = startClientVerificationCodeRequest(
+    paid.business,
+    paid.client,
+    paid.order.id,
+    "2026-07-30T08:30:40Z",
+  );
+  const claimed = claimVerificationCodeOrder(
+    requested.business,
+    requested.order.id,
+    "vast",
+    "2026-07-30T08:31:00Z",
+  );
+  const completed = completeVerificationCodeOrder(
+    claimed,
+    requested.order.id,
+    "vast",
+    "68392",
+    "2026-07-30T08:32:00Z",
+  );
+
+  const firstSync = synchronizeClientVerificationCode(
+    completed,
+    requested.client,
+  );
+  const secondSync = synchronizeClientVerificationCode(completed, firstSync);
+  const record = secondSync.usageRecords.at(-1);
+
+  assert.equal(secondSync.scene, "CODE_SUCCESS");
+  assert.equal(secondSync.lastVerificationCode, "68392");
+  assert.equal(secondSync.usageRecords.length, 1);
+  assert.equal(record.codeOrderId, requested.order.id);
+  assert.equal(record.verificationCode, "68392");
+});
+
+test("failed order does not add usage and retry creates a new request", () => {
+  const {
+    startClientVerificationCodeRequest,
+    synchronizeClientVerificationCode,
+  } = manualCodeClientApi();
+  const paid = createPaidClientRental();
+  const requested = startClientVerificationCodeRequest(
+    paid.business,
+    paid.client,
+    paid.order.id,
+    "2026-07-30T08:30:40Z",
+  );
+  const claimed = claimVerificationCodeOrder(
+    requested.business,
+    requested.order.id,
+    "vast",
+    "2026-07-30T08:31:00Z",
+  );
+  const failed = failVerificationCodeOrder(
+    claimed,
+    requested.order.id,
+    "vast",
+    "未收到短信",
+    "2026-07-30T08:32:00Z",
+  );
+  const failedClient = synchronizeClientVerificationCode(
+    failed,
+    requested.client,
+  );
+  const retried = startClientVerificationCodeRequest(
+    failed,
+    failedClient,
+    paid.order.id,
+    "2026-07-30T08:33:00Z",
+  );
+
+  assert.equal(failedClient.scene, "CODE_FAILED");
+  assert.deepEqual(failedClient.usageRecords, []);
+  assert.notEqual(retried.order.id, requested.order.id);
+  assert.equal(retried.client.scene, "CODE_WAITING");
+});
+
+test("expired order does not add usage and can be retried", () => {
+  const {
+    startClientVerificationCodeRequest,
+    synchronizeClientVerificationCode,
+  } = manualCodeClientApi();
+  const paid = createPaidClientRental();
+  const requested = startClientVerificationCodeRequest(
+    paid.business,
+    paid.client,
+    paid.order.id,
+    "2026-07-30T08:30:40Z",
+  );
+  const expired = expireVerificationCodeOrders(
+    requested.business,
+    "2026-07-30T08:35:41Z",
+  );
+  const expiredClient = synchronizeClientVerificationCode(
+    expired,
+    requested.client,
+  );
+  const retried = startClientVerificationCodeRequest(
+    expired,
+    expiredClient,
+    paid.order.id,
+    "2026-07-30T08:35:41Z",
+  );
+
+  assert.equal(expiredClient.scene, "CODE_FAILED");
+  assert.deepEqual(expiredClient.usageRecords, []);
+  assert.notEqual(retried.order.id, requested.order.id);
+  assert.equal(retried.order.status, "PENDING");
+});
+
+test("completed manual code order consumes one limited quota and records masked rental usage", () => {
+  const { startClientVerificationCodeRequest } = manualCodeClientApi();
+  const paid = createPaidClientRental();
+  const requested = startClientVerificationCodeRequest(
+    paid.business,
+    paid.client,
+    paid.order.id,
+    "2026-07-30T08:30:40Z",
+  );
+  const claimed = claimVerificationCodeOrder(
+    requested.business,
+    requested.order.id,
+    "vast",
+    "2026-07-30T08:31:00Z",
+  );
+  const completed = completeVerificationCodeOrder(
+    claimed,
+    requested.order.id,
+    "vast",
+    "68392",
+    "2026-07-30T08:32:00Z",
+  );
+  const rental = completed.rentals.find((item) => item.id === paid.order.id);
+
+  assert.equal(rental.usedUsageCount, 1);
+  assert.equal(rental.usageRecords.at(-1).verificationCode, "68••2");
+  assert.equal(rental.usageRecords.at(-1).codeOrderId, requested.order.id);
+});
+
+test("zero remaining quota blocks a manual request without releasing the number", () => {
+  const { startClientVerificationCodeRequest } = manualCodeClientApi();
   const business = createPrototypeState();
   const rental = business.rentals.find((item) => item.id === 101);
   rental.usedUsageCount = rental.totalUsageCount;
   rental.rentalStatus = "QUOTA_USED";
+  const client = {
+    ...createTelegramClientState(),
+    userId: rental.userId,
+  };
 
   assert.throws(
-    () =>
-      receiveMockCode(
-        business,
-        createTelegramClientState(),
-        rental.id,
-        "2026-07-30T08:30:40Z",
-        "68392",
-      ),
+    () => startClientVerificationCodeRequest(
+      business,
+      client,
+      rental.id,
+      "2026-07-30T08:30:40Z",
+    ),
     /次数已用完/,
   );
   assert.equal(

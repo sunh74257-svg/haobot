@@ -15,6 +15,9 @@ import {
   FUND_CATEGORIES,
   REFERENCE_TYPES,
 } from "./user-balance-usage.mjs";
+import {
+  createVerificationCodeOrder,
+} from "./verification-code-order-state.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
 export const TELEGRAM_STATE_VERSION = 7;
@@ -1553,55 +1556,70 @@ export function createUpgradeOrder(
   );
 }
 
-export function receiveMockCode(
+export function startClientVerificationCodeRequest(
   businessState,
   clientState,
   rentalId,
   nowIso,
-  code,
 ) {
-  const business = structuredClone(businessState);
-  const client = structuredClone(clientState);
-  const rental = business.rentals.find((item) => item.id === rentalId);
-  if (!rental || !["ACTIVE", "QUOTA_USED"].includes(rental.rentalStatus)) {
-    throw new Error("当前租赁不可接收验证码");
-  }
-  if (
-    rental.packageMode === "LIMITED" &&
-    rental.usedUsageCount >= rental.totalUsageCount
-  ) {
-    throw new Error("当前套餐收码次数已用完");
-  }
-  if (!/^\d{5}$/.test(code)) throw new Error("验证码格式无效");
-
-  rental.usedUsageCount += 1;
-  if (
-    rental.packageMode === "LIMITED" &&
-    rental.usedUsageCount >= rental.totalUsageCount
-  ) {
-    rental.rentalStatus = "QUOTA_USED";
-  }
-  const usageId =
-    Math.max(0, ...client.usageRecords.map((item) => Number(item.id) || 0)) + 1;
-  const clientRecord = {
-    id: usageId,
+  const result = createVerificationCodeOrder(
+    businessState,
     rentalId,
-    numberId: rental.numberId,
-    platform: "Telegram",
-    receivedAt: nowIso,
-    verificationCode: code,
-    deducted: rental.packageMode === "LIMITED",
-    result: "SUCCESS",
-  };
-  client.usageRecords.push(clientRecord);
-  rental.usageRecords.push({
-    ...clientRecord,
-    verificationCode: `${code[0]}•••${code.at(-1)}`,
-  });
-  client.activeRentalId = rental.id;
-  client.lastVerificationCode = code;
+    clientState.userId,
+    nowIso,
+  );
+  const client = structuredClone(clientState);
+  client.activeRentalId = rentalId;
+  client.activeCodeOrderId = result.order.id;
+  client.scene = "CODE_WAITING";
+  delete client.lastVerificationCode;
+  return { business: result.business, client, order: result.order };
+}
+
+export function synchronizeClientVerificationCode(
+  businessState,
+  clientState,
+) {
+  const order = businessState.verificationCodeOrders?.find(
+    (item) => item.id === clientState.activeCodeOrderId,
+  );
+  if (!order) return clientState;
+
+  const client = structuredClone(clientState);
+  if (["PENDING", "PROCESSING"].includes(order.status)) {
+    client.scene = "CODE_WAITING";
+    return client;
+  }
+  if (["EXPIRED", "FAILED"].includes(order.status)) {
+    client.scene = "CODE_FAILED";
+    return client;
+  }
+  if (order.status !== "COMPLETED") return client;
+
   client.scene = "CODE_SUCCESS";
-  return { business, client, rental, record: clientRecord };
+  client.lastVerificationCode = order.verificationCode;
+  const alreadyRecorded = client.usageRecords.some(
+    (record) => record.codeOrderId === order.id,
+  );
+  if (!alreadyRecorded) {
+    const rental = businessState.rentals.find(
+      (item) => item.id === order.rentalId,
+    );
+    const usageId =
+      Math.max(0, ...client.usageRecords.map((item) => Number(item.id) || 0)) + 1;
+    client.usageRecords.push({
+      id: usageId,
+      rentalId: order.rentalId,
+      numberId: order.numberId,
+      codeOrderId: order.id,
+      platform: "Telegram",
+      receivedAt: order.completedAt,
+      verificationCode: order.verificationCode,
+      deducted: rental?.packageMode === "LIMITED",
+      result: "SUCCESS",
+    });
+  }
+  return client;
 }
 
 export function completeClientPayment(

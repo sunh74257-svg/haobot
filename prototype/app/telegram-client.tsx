@@ -39,8 +39,9 @@ import {
   getClientNumbers,
   expireClientRechargeOrders,
   navigateClientScene,
-  receiveMockCode,
   settleClientRechargeOrder,
+  startClientVerificationCodeRequest,
+  synchronizeClientVerificationCode,
 } from "./telegram-client-state.mjs";
 
 type TelegramClientState = ReturnType<typeof createTelegramClientState> & {
@@ -89,6 +90,12 @@ function money(value: number) {
 
 function countdownLabel(seconds: number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function hasCodeDeliveryChanged(current: any, next: any) {
+  return next.scene !== current.scene ||
+    next.lastVerificationCode !== current.lastVerificationCode ||
+    next.usageRecords.length !== current.usageRecords.length;
 }
 
 function dateLabel(value?: string | null) {
@@ -561,7 +568,7 @@ function PaymentSuccessScene({
       nowIso={nowIso}
       onNavigate={onNavigate}
       actions={[
-        { label: "📩 接收验证码", scene: "CODE_CONFIRM", tone: "accent" },
+        { label: "获取验证码", scene: "CODE_CONFIRM", tone: "accent" },
         { label: "📲 查看号码", scene: "RENTAL_DETAIL" },
         { label: "🔄 续租号码", scene: "RENEWAL" },
         ...(rental.packageMode === "LIMITED"
@@ -618,7 +625,7 @@ function MyNumbersScene({
   );
 }
 
-function RentalDetailScene({
+export function RentalDetailScene({
   rental,
   number,
   nowIso,
@@ -633,7 +640,7 @@ function RentalDetailScene({
       nowIso={nowIso}
       onNavigate={onNavigate}
       actions={[
-        { label: "📩 接收验证码", scene: "CODE_CONFIRM", tone: "accent" },
+        { label: "获取验证码", scene: "CODE_CONFIRM", tone: "accent" },
         { label: "🔄 续租", scene: "RENEWAL" },
         ...(rental.packageMode === "LIMITED"
           ? [{ label: "♾ 升级无限次", scene: "UPGRADE_UNLIMITED" }]
@@ -672,7 +679,7 @@ function RentalDetailScene({
   );
 }
 
-function CodeConfirmScene({
+export function CodeConfirmScene({
   rental,
   number,
   nowIso,
@@ -697,7 +704,7 @@ function CodeConfirmScene({
               { label: "返回我的号码", scene: "RENTAL_DETAIL" },
             ]
           : [
-              { label: "✅ 开始接收", onClick: onStart, tone: "accent" },
+              { label: "获取验证码", onClick: onStart, tone: "accent" },
               { label: "❌ 取消", scene: "RENTAL_DETAIL" },
             ]
       }
@@ -720,34 +727,39 @@ function CodeConfirmScene({
   );
 }
 
-function CodeWaitingScene({
+export function CodeWaitingScene({
   number,
-  phase,
+  order,
   nowIso,
+  onRefresh,
   onNavigate,
 }: any) {
+  const statusLabel = order.status === "PROCESSING"
+    ? "后台处理中"
+    : "待后台处理";
+  const remaining = getRemainingSeconds(order.expiresAt, nowIso);
   return (
     <BotMessage
       nowIso={nowIso}
       onNavigate={onNavigate}
-      actions={[{ label: "取消等待", scene: "RENTAL_DETAIL" }]}
+      actions={[
+        { label: "刷新进度", onClick: onRefresh, tone: "accent" },
+        { label: "返回租赁详情", scene: "RENTAL_DETAIL" },
+      ]}
     >
-      <h3>📡 正在接收验证码</h3>
+      <h3>📡 验证码申请已提交</h3>
       <p>号码：{number?.phoneNumber}</p>
+      <p>申请单号：<strong>{order.requestNo}</strong></p>
       <div className="tg-code-waiting">
         <i />
-        <strong>
-          {phase === "CONNECTING"
-            ? "正在连接号码服务……"
-            : "正在等待Telegram验证码……"}
-        </strong>
-        <span>等待时间：00:15</span>
+        <strong>{statusLabel}</strong>
+        <span>剩余时间：{countdownLabel(remaining)}</span>
       </div>
     </BotMessage>
   );
 }
 
-function CodeSuccessScene({
+export function CodeSuccessScene({
   rental,
   number,
   code,
@@ -766,7 +778,7 @@ function CodeSuccessScene({
       onNavigate={onNavigate}
       actions={[
         { label: "复制验证码", onClick: () => onCopy(code), tone: "accent" },
-        { label: "再次接收", onClick: onAgain },
+        { label: "获取验证码", onClick: onAgain },
         { label: "查看使用记录", scene: "USAGE_RECORDS" },
         { label: "返回我的号码", scene: "RENTAL_DETAIL" },
       ]}
@@ -784,6 +796,30 @@ function CodeSuccessScene({
           <p>剩余收码次数：{remaining}次。</p>
         </>
       )}
+    </BotMessage>
+  );
+}
+
+export function CodeFailedScene({
+  order,
+  nowIso,
+  onRetry,
+  onNavigate,
+}: any) {
+  const expired = order.status === "EXPIRED";
+  return (
+    <BotMessage
+      nowIso={nowIso}
+      onNavigate={onNavigate}
+      actions={[
+        { label: "重新获取", onClick: onRetry, tone: "accent" },
+        { label: "返回租赁详情", scene: "RENTAL_DETAIL" },
+      ]}
+    >
+      <h3>{expired ? "⌛ 验证码申请已超时" : "⚠️ 验证码获取失败"}</h3>
+      <p>申请单号：<strong>{order.requestNo}</strong></p>
+      {!expired && order.failureReason && <p>失败原因：{order.failureReason}</p>}
+      <div className="tg-code-failed">本次未扣次数</div>
     </BotMessage>
   );
 }
@@ -951,7 +987,6 @@ export default function TelegramClientPrototype({
   const [toast, setToast] = useState("");
   const [couponCode, setCouponCode] = useState("");
   const [loading, setLoading] = useState("");
-  const [codePhase, setCodePhase] = useState("CONNECTING");
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const navigate = (scene: string, label: string) => {
@@ -968,6 +1003,9 @@ export default function TelegramClientPrototype({
   );
   const activeRental = businessState.rentals.find(
     (item: any) => item.id === clientState.activeRentalId,
+  );
+  const activeCodeOrder = businessState.verificationCodeOrders?.find(
+    (item: any) => item.id === clientState.activeCodeOrderId,
   );
   const currentUser = getUserById(businessState, clientState.userId);
   const userDetail = getUserDetail(businessState, clientState.userId);
@@ -1248,40 +1286,34 @@ export default function TelegramClientPrototype({
     }
   };
 
-  const startReceivingCode = async () => {
+  const startReceivingCode = () => {
     if (!activeRental || loading) return;
-    setLoading("CODE");
-    setCodePhase("CONNECTING");
-    setClientState((current: any) => ({
-      ...current,
-      scene: "CODE_WAITING",
-      lastUserMessage: "✅ 开始接收",
-    }));
-    await new Promise((resolve) => window.setTimeout(resolve, 700));
-    setCodePhase("WAITING");
-    await new Promise((resolve) => window.setTimeout(resolve, 1300));
     try {
-      const result = receiveMockCode(
+      const result = startClientVerificationCodeRequest(
         businessState,
         clientState,
         activeRental.id,
         nowIso,
-        "68392",
       );
       setBusinessState(result.business);
       setClientState({
         ...result.client,
-        lastUserMessage: "开始接收验证码",
+        lastUserMessage: "获取验证码",
       });
     } catch (error: any) {
       setToast(error.message);
-      setClientState((current: any) => ({
-        ...current,
-        scene: "CODE_CONFIRM",
-      }));
-    } finally {
-      setLoading("");
     }
+  };
+
+  const refreshCodeProgress = () => {
+    const synchronized = synchronizeClientVerificationCode(
+      businessState,
+      clientState,
+    );
+    if (hasCodeDeliveryChanged(clientState, synchronized)) {
+      setClientState(synchronized);
+    }
+    else setToast("进度已刷新");
   };
 
   const createRenewal = (durationDays: number) => {
@@ -1324,6 +1356,16 @@ export default function TelegramClientPrototype({
   };
 
   useEffect(() => {
+    const synchronized = synchronizeClientVerificationCode(
+      businessState,
+      clientState,
+    );
+    if (hasCodeDeliveryChanged(clientState, synchronized)) {
+      setClientState(synchronized);
+    }
+  }, [businessState, clientState, setClientState]);
+
+  useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
       behavior: "smooth",
@@ -1341,7 +1383,7 @@ export default function TelegramClientPrototype({
       <div className="telegram-demo-note">
         <span>内部交互演示</span>
         <strong>Telegram 号码租赁 Bot</strong>
-        <p>全部支付、链上查询与验证码均为本地 Mock 数据。</p>
+        <p>支付与链上查询为本地演示；验证码申请由后台人工处理。</p>
         <button onClick={onReturnAdmin}>← 返回号码租赁后台</button>
       </div>
       <section className="tg-device" aria-label="Telegram客户端原型">
@@ -1626,13 +1668,14 @@ export default function TelegramClientPrototype({
               onNavigate={navigate}
             />
           )}
-          {clientState.scene === "CODE_WAITING" && activeRental && (
+          {clientState.scene === "CODE_WAITING" && activeRental && activeCodeOrder && (
             <CodeWaitingScene
               number={businessState.numbers.find(
                 (item: any) => item.id === activeRental.numberId,
               )}
-              phase={codePhase}
+              order={activeCodeOrder}
               nowIso={nowIso}
+              onRefresh={refreshCodeProgress}
               onNavigate={navigate}
             />
           )}
@@ -1645,7 +1688,15 @@ export default function TelegramClientPrototype({
               code={clientState.lastVerificationCode}
               nowIso={nowIso}
               onCopy={copyValue}
-              onAgain={() => navigate("CODE_CONFIRM", "再次接收")}
+              onAgain={() => navigate("CODE_CONFIRM", "获取验证码")}
+              onNavigate={navigate}
+            />
+          )}
+          {clientState.scene === "CODE_FAILED" && activeRental && activeCodeOrder && (
+            <CodeFailedScene
+              order={activeCodeOrder}
+              nowIso={nowIso}
+              onRetry={startReceivingCode}
               onNavigate={navigate}
             />
           )}
@@ -1710,6 +1761,7 @@ export default function TelegramClientPrototype({
             "CODE_CONFIRM",
             "CODE_WAITING",
             "CODE_SUCCESS",
+            "CODE_FAILED",
             "RENEWAL",
             "UPGRADE_UNLIMITED",
             "MY_ORDERS",
