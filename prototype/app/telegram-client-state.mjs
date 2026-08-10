@@ -17,10 +17,11 @@ import {
 } from "./user-balance-usage.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
-export const TELEGRAM_STATE_VERSION = 6;
+export const TELEGRAM_STATE_VERSION = 7;
 const VERSION_THREE = 3;
 const VERSION_FOUR = 4;
 const VERSION_FIVE = 5;
+const VERSION_SIX = 6;
 const DEFAULT_REQUIRED_CONFIRMATIONS = 12;
 const FUND_CATEGORY_VALUES = new Set(Object.values(FUND_CATEGORIES));
 const REFERENCE_TYPE_VALUES = new Set(Object.values(REFERENCE_TYPES));
@@ -37,6 +38,7 @@ export function createTelegramClientState() {
     activeOrderId: null,
     activeRentalId: null,
     activeRechargeOrderId: null,
+    activeCodeOrderId: null,
     appliedCoupon: null,
     rechargeReturnScene: "PERSONAL_CENTER",
     messages: [],
@@ -366,6 +368,79 @@ function isRechargeOrderRow(row) {
     isNullableTimestamp(row.cancelledAt) &&
     isNullableTimestamp(row.reviewedAt) &&
     isRechargeOrderStatusMatrixValid(row);
+}
+
+function isVerificationCodeOrderRow(row) {
+  const hasVerificationCode = typeof row?.verificationCode === "string" &&
+    /^\d{5,6}$/.test(row.verificationCode);
+  const hasMaskedCode = typeof row?.maskedCode === "string" &&
+    /^\d{2}•{2,3}\d$/.test(row.maskedCode);
+  if (!isRecord(row) ||
+    !Number.isInteger(row.id) || row.id < 1 ||
+    !isNonEmptyString(row.requestNo) ||
+    !Number.isInteger(row.rentalId) || row.rentalId < 1 ||
+    !Number.isInteger(row.numberId) || row.numberId < 1 ||
+    !isNonEmptyString(row.userId) ||
+    !isNonEmptyString(row.userName) ||
+    !["PENDING", "PROCESSING", "COMPLETED", "EXPIRED", "FAILED"].includes(
+      row.status,
+    ) ||
+    !isTimestamp(row.requestedAt) ||
+    !isTimestamp(row.expiresAt) ||
+    !(row.handler === null || isNonEmptyString(row.handler)) ||
+    !isNullableTimestamp(row.processingAt) ||
+    !isNullableTimestamp(row.completedAt) ||
+    !isNullableTimestamp(row.failedAt) ||
+    !(row.verificationCode === null || hasVerificationCode) ||
+    !(row.maskedCode === null || hasMaskedCode) ||
+    !(row.failureReason === null || isNonEmptyString(row.failureReason))) {
+    return false;
+  }
+
+  const hasProcessing = isNonEmptyString(row.handler) &&
+    isTimestamp(row.processingAt);
+  const hasNoResult = row.completedAt === null && row.failedAt === null &&
+    row.verificationCode === null && row.maskedCode === null &&
+    row.failureReason === null;
+  if (row.status === "PENDING") {
+    return row.handler === null && row.processingAt === null && hasNoResult;
+  }
+  if (row.status === "PROCESSING") return hasProcessing && hasNoResult;
+  if (row.status === "COMPLETED") {
+    const expectedMaskedCode = hasVerificationCode
+      ? `${row.verificationCode.slice(0, 2)}${
+        "•".repeat(row.verificationCode.length - 3)
+      }${row.verificationCode.at(-1)}`
+      : null;
+    return hasProcessing && isTimestamp(row.completedAt) &&
+      row.failedAt === null && hasVerificationCode && hasMaskedCode &&
+      row.maskedCode === expectedMaskedCode && row.failureReason === null;
+  }
+  if (row.status === "FAILED") {
+    return hasProcessing && row.completedAt === null &&
+      isTimestamp(row.failedAt) && row.verificationCode === null &&
+      row.maskedCode === null && isNonEmptyString(row.failureReason);
+  }
+  return ((row.handler === null && row.processingAt === null) || hasProcessing) &&
+    hasNoResult;
+}
+
+function hasValidVerificationCodeCollections(business) {
+  const orders = business.verificationCodeOrders;
+  if (!hasUniqueValues(orders, (order) => order.id) ||
+    !hasUniqueValues(orders, (order) => order.requestNo)) {
+    return false;
+  }
+  return orders.every((order) => {
+    const rental = business.rentals.find((row) => row.id === order.rentalId);
+    const number = business.numbers.find((row) => row.id === order.numberId);
+    const user = business.users.find((row) => row.userId === order.userId);
+    return rental && number && user &&
+      rental.numberId === order.numberId &&
+      rental.userId === order.userId &&
+      rental.userName === order.userName &&
+      user.userName === order.userName;
+  });
 }
 
 function hasEmptyDetectionFields(row) {
@@ -749,12 +824,18 @@ function isValidVersionFourBusinessState(business) {
   );
 }
 
-function isValidBusinessState(business) {
+function isValidVersionSixBusinessState(business) {
   return isValidBusinessStateWithRows(
     business,
     isUserRow,
     isTransactionRow,
   );
+}
+
+function isValidBusinessState(business) {
+  return isValidVersionSixBusinessState(business) &&
+    everyRow(business.verificationCodeOrders, isVerificationCodeOrderRow) &&
+    hasValidVerificationCodeCollections(business);
 }
 
 function normalizeLegacyRechargeFromAddresses(business) {
@@ -769,10 +850,12 @@ function normalizeLegacyRechargeFromAddresses(business) {
 }
 
 function isValidVersionFiveBusinessState(business) {
-  return isValidBusinessState(normalizeLegacyRechargeFromAddresses(business));
+  return isValidVersionSixBusinessState(
+    normalizeLegacyRechargeFromAddresses(business),
+  );
 }
 
-function isValidClientState(client, business) {
+function isValidVersionSixClientState(client, business) {
   return isRecord(client) &&
     isNonEmptyString(client.scene) &&
     client.userId === CLIENT_USER_ID &&
@@ -794,6 +877,15 @@ function isValidClientState(client, business) {
     ["PERSONAL_CENTER", "ORDER_PENDING"].includes(client.rechargeReturnScene) &&
     Array.isArray(client.messages) &&
     Array.isArray(client.usageRecords);
+}
+
+function isValidClientState(client, business) {
+  return isValidVersionSixClientState(client, business) &&
+    (client.activeCodeOrderId === null ||
+      (Number.isInteger(client.activeCodeOrderId) &&
+        business.verificationCodeOrders.some(
+          (order) => order.id === client.activeCodeOrderId,
+        )));
 }
 
 function migrateVersionThreeToFour(parsed) {
@@ -918,7 +1010,7 @@ function migrateVersionFourToFive(parsed) {
     !isRecord(parsed) ||
     parsed.version !== VERSION_FOUR ||
     !isValidVersionFourBusinessState(parsed.business) ||
-    !isValidClientState(parsed.client, parsed.business)
+    !isValidVersionSixClientState(parsed.client, parsed.business)
   ) {
     throw new Error("invalid version 4 state");
   }
@@ -939,7 +1031,7 @@ function migrateVersionFourToFive(parsed) {
   migrated.version = VERSION_FIVE;
   if (
     !isValidVersionFiveBusinessState(migrated.business) ||
-    !isValidClientState(migrated.client, migrated.business)
+    !isValidVersionSixClientState(migrated.client, migrated.business)
   ) {
     throw new Error("invalid migrated version 5 state");
   }
@@ -951,15 +1043,31 @@ function migrateVersionFiveToSix(parsed) {
     !isRecord(parsed) ||
     parsed.version !== VERSION_FIVE ||
     !isValidVersionFiveBusinessState(parsed.business) ||
-    !isValidClientState(parsed.client, parsed.business)
+    !isValidVersionSixClientState(parsed.client, parsed.business)
   ) {
     throw new Error("invalid version 5 state");
   }
   const migrated = structuredClone(parsed);
-  migrated.version = TELEGRAM_STATE_VERSION;
+  migrated.version = VERSION_SIX;
   migrated.business.rechargeOrders = migrated.business.rechargeOrders.map(
     (order) => ({ ...order, fromAddress: null }),
   );
+  return migrated;
+}
+
+function migrateVersionSixToSeven(parsed) {
+  if (
+    !isRecord(parsed) ||
+    parsed.version !== VERSION_SIX ||
+    !isValidVersionSixBusinessState(parsed.business) ||
+    !isValidVersionSixClientState(parsed.client, parsed.business)
+  ) {
+    throw new Error("invalid version 6 state");
+  }
+  const migrated = structuredClone(parsed);
+  migrated.version = 7;
+  migrated.business.verificationCodeOrders = [];
+  migrated.client.activeCodeOrderId = null;
   return migrated;
 }
 
@@ -979,6 +1087,9 @@ export function loadPersistedPrototype(
     }
     if (parsed.version === VERSION_FIVE) {
       parsed = migrateVersionFiveToSix(parsed);
+    }
+    if (parsed.version === VERSION_SIX) {
+      parsed = migrateVersionSixToSeven(parsed);
     }
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||

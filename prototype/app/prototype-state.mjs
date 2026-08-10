@@ -1,5 +1,6 @@
 import { createUserAccountFixtures } from "./user-account-state.mjs";
 import { expireRechargeOrders } from "./recharge-order-state.mjs";
+import { expireVerificationCodeOrders } from "./verification-code-order-state.mjs";
 
 const now = new Date("2026-07-30T08:25:40Z");
 
@@ -124,6 +125,99 @@ const rentalFixtures = [
   { id: 107, orderNo: "GYRENT20260729090000107", rentalNo: null, userName: "Noah_77", userId: "TG53352295", numberId: 7, packageId: 1, durationDays: 30, packageMode: "LIMITED", totalUsageCount: 2, usedUsageCount: 0, originalAmount: 65, extraAmount: 0, discountAmount: 0, payableAmount: 65, paidAmount: 0, paymentMethod: "BALANCE", paymentStatus: "UNPAID", rentalStatus: "CANCELLED", expiresAt: "2026-07-29T09:10:00Z", startedAt: null, endsAt: null, createdAt: "2026-07-29T09:00:00Z", usageRecords: [], actionRecords: [] },
 ];
 
+const verificationCodeOrderFixtures = [
+  {
+    id: 201,
+    requestNo: "GYCODE20260730082400201",
+    rentalId: 101,
+    numberId: 1,
+    userId: "TG82075421",
+    userName: "vast_0427",
+    status: "PENDING",
+    requestedAt: "2026-07-30T08:24:00Z",
+    expiresAt: "2026-07-30T08:29:00Z",
+    handler: null,
+    processingAt: null,
+    completedAt: null,
+    failedAt: null,
+    verificationCode: null,
+    maskedCode: null,
+    failureReason: null,
+  },
+  {
+    id: 202,
+    requestNo: "GYCODE20260730082300202",
+    rentalId: 104,
+    numberId: 9,
+    userId: "TG55733289",
+    userName: "Luna_711",
+    status: "PROCESSING",
+    requestedAt: "2026-07-30T08:23:00Z",
+    expiresAt: "2026-07-30T08:28:00Z",
+    handler: "vast",
+    processingAt: "2026-07-30T08:24:00Z",
+    completedAt: null,
+    failedAt: null,
+    verificationCode: null,
+    maskedCode: null,
+    failureReason: null,
+  },
+  {
+    id: 203,
+    requestNo: "GYCODE20260720042700203",
+    rentalId: 101,
+    numberId: 1,
+    userId: "TG82075421",
+    userName: "vast_0427",
+    status: "COMPLETED",
+    requestedAt: "2026-07-20T04:27:00Z",
+    expiresAt: "2026-07-20T04:32:00Z",
+    handler: "vast",
+    processingAt: "2026-07-20T04:28:00Z",
+    completedAt: "2026-07-20T04:30:00Z",
+    failedAt: null,
+    verificationCode: "783921",
+    maskedCode: "78•••1",
+    failureReason: null,
+  },
+  {
+    id: 204,
+    requestNo: "GYCODE20260729081000204",
+    rentalId: 104,
+    numberId: 9,
+    userId: "TG55733289",
+    userName: "Luna_711",
+    status: "EXPIRED",
+    requestedAt: "2026-07-29T08:10:00Z",
+    expiresAt: "2026-07-29T08:15:00Z",
+    handler: null,
+    processingAt: null,
+    completedAt: null,
+    failedAt: null,
+    verificationCode: null,
+    maskedCode: null,
+    failureReason: null,
+  },
+  {
+    id: 205,
+    requestNo: "GYCODE20260730080500205",
+    rentalId: 105,
+    numberId: 10,
+    userId: "TG82019818",
+    userName: "jacky_998",
+    status: "FAILED",
+    requestedAt: "2026-07-30T08:05:00Z",
+    expiresAt: "2026-07-30T08:10:00Z",
+    handler: "vast",
+    processingAt: "2026-07-30T08:06:00Z",
+    completedAt: null,
+    failedAt: "2026-07-30T08:08:00Z",
+    verificationCode: null,
+    maskedCode: null,
+    failureReason: "上游未返回验证码",
+  },
+];
+
 export function createPrototypeState() {
   const rentals = rentalFixtures.map((item) => ({
     ...item,
@@ -183,6 +277,7 @@ export function createPrototypeState() {
         [],
     })),
     rentals,
+    verificationCodeOrders: verificationCodeOrderFixtures,
     rechargeSettings: rechargeSettingsFixture,
     rechargeOrders: rechargeOrderFixtures,
     ...userAccountFixtures,
@@ -402,7 +497,10 @@ export function synchronizeTimedState(state, nowIso) {
     }
   }
 
-  return expireRechargeOrders(next, nowIso);
+  return expireVerificationCodeOrders(
+    expireRechargeOrders(next, nowIso),
+    nowIso,
+  );
 }
 
 export function getOverviewMetrics(state, nowIso) {

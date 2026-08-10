@@ -52,6 +52,8 @@ function createActualBaseVersionThreePayload() {
     createTelegramClientState(),
   ));
   payload.version = 3;
+  delete payload.business.verificationCodeOrders;
+  delete payload.client.activeCodeOrderId;
   payload.business.rechargeSettings.network = "TRC20";
   delete payload.business.rechargeSettings.decimalPrecision;
   delete payload.business.rechargeSettings.requiredConfirmations;
@@ -88,7 +90,7 @@ function assertVersionThreeMutationRejected(mutate, label) {
   assert.deepEqual(restored.client, fallbackClient, label);
 }
 
-test("migrates an actual base-version v3 payload to v6 without losing state", () => {
+test("migrates an actual base-version v3 payload to v7 without losing state", () => {
   const payload = createActualBaseVersionThreePayload();
   payload.business.rechargeSettings.receivingAddress = "TLegacySharedAddress";
   payload.business.rechargeSettings.minBaseAmount = 20;
@@ -112,7 +114,7 @@ test("migrates an actual base-version v3 payload to v6 without losing state", ()
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 6);
+  assert.equal(TELEGRAM_STATE_VERSION, 7);
   assert.deepEqual({
     users: restored.business.users,
     rentals: restored.business.rentals,
@@ -132,7 +134,11 @@ test("migrates an actual base-version v3 payload to v6 without losing state", ()
       referenceType: "RECHARGE_ORDER",
     }],
   );
-  assert.deepEqual(restored.client, legacyClient);
+  assert.deepEqual(restored.client, {
+    ...legacyClient,
+    activeCodeOrderId: null,
+  });
+  assert.deepEqual(restored.business.verificationCodeOrders, []);
   assert.deepEqual(restored.business.rechargeSettings, {
     network: "USDT-TRC20",
     receivingAddress: "TLegacySharedAddress",
@@ -240,7 +246,7 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
   const fallbackClient = createTelegramClientState();
   assert.notDeepEqual(client, fallbackClient);
   const restored = loadPersistedPrototype(payload, fallback, fallbackClient);
-  assert.equal(TELEGRAM_STATE_VERSION, 6);
+  assert.equal(TELEGRAM_STATE_VERSION, 7);
   assert.notDeepEqual(restored.business, fallback);
   assert.equal(restored.business.now, "2026-08-01T12:00:00Z");
   assert.equal(
@@ -257,6 +263,7 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
     },
     {
       ...business,
+      verificationCodeOrders: [],
       rechargeOrders: business.rechargeOrders.map((order) => ({
         ...order,
         fromAddress: null,
@@ -337,7 +344,7 @@ test("migrates v5 recharge orders with a null sender address", () => {
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 6);
+  assert.equal(TELEGRAM_STATE_VERSION, 7);
   assert.equal(restored.business.now, payload.business.now);
   assert.equal(restored.client.scene, payload.client.scene);
   assert.ok(
@@ -374,6 +381,97 @@ test("version 6 rejects blank non-null recharge sender addresses", () => {
 
   assert.deepEqual(restored.business, fallbackBusiness);
   assert.deepEqual(restored.client, fallbackClient);
+});
+
+test("migrates version 6 by adding empty code-order state without losing data", () => {
+  const payload = JSON.parse(serializePrototype(
+    createPrototypeState(),
+    createTelegramClientState(),
+  ));
+  payload.version = 6;
+  delete payload.business.verificationCodeOrders;
+  delete payload.client.activeCodeOrderId;
+  payload.business.now = "2026-08-08T09:10:11Z";
+  payload.client.scene = "PERSONAL_CENTER";
+  const legacyBusiness = structuredClone(payload.business);
+  const legacyClient = structuredClone(payload.client);
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(payload),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+
+  assert.equal(TELEGRAM_STATE_VERSION, 7);
+  assert.deepEqual(restored.business, {
+    ...legacyBusiness,
+    verificationCodeOrders: [],
+  });
+  assert.deepEqual(restored.client, {
+    ...legacyClient,
+    activeCodeOrderId: null,
+  });
+});
+
+test("version 7 persists a valid active code order reference", () => {
+  const business = createPrototypeState();
+  assert.ok(Array.isArray(business.verificationCodeOrders));
+  const activeOrder = business.verificationCodeOrders.find(
+    (order) => order.status === "PENDING",
+  );
+  const client = {
+    ...createTelegramClientState(),
+    activeCodeOrderId: activeOrder.id,
+  };
+
+  const restored = loadPersistedPrototype(
+    serializePrototype(business, client),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+
+  assert.equal(restored.client.activeCodeOrderId, activeOrder.id);
+});
+
+test("version 7 rejects malformed code orders and dangling active references", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const malformed = JSON.parse(serializePrototype(
+    createPrototypeState(),
+    createTelegramClientState(),
+  ));
+  assert.ok(Array.isArray(malformed.business.verificationCodeOrders));
+  malformed.business.verificationCodeOrders[0].status = "UNKNOWN";
+  const numericCode = JSON.parse(serializePrototype(
+    createPrototypeState(),
+    createTelegramClientState(),
+  ));
+  numericCode.business.verificationCodeOrders.find(
+    (order) => order.status === "COMPLETED",
+  ).verificationCode = 783921;
+  const mismatchedMask = JSON.parse(serializePrototype(
+    createPrototypeState(),
+    createTelegramClientState(),
+  ));
+  mismatchedMask.business.verificationCodeOrders.find(
+    (order) => order.status === "COMPLETED",
+  ).maskedCode = "99•••9";
+  const dangling = JSON.parse(serializePrototype(
+    createPrototypeState(),
+    createTelegramClientState(),
+  ));
+  dangling.client.activeCodeOrderId = 999_999;
+
+  for (const payload of [malformed, numericCode, mismatchedMask, dangling]) {
+    assert.deepEqual(
+      loadPersistedPrototype(
+        JSON.stringify(payload),
+        fallbackBusiness,
+        fallbackClient,
+      ),
+      { business: fallbackBusiness, client: fallbackClient },
+    );
+  }
 });
 
 test("migrates legitimate v4 float tails into exact v5 cents", () => {
@@ -1210,6 +1308,7 @@ test("client state starts at home without a duplicate balance", () => {
   assert.equal(client.numberPage, 1);
   assert.equal(client.recordPage, 1);
   assert.equal(client.activeRechargeOrderId, null);
+  assert.equal(client.activeCodeOrderId, null);
   assert.equal(client.rechargeReturnScene, "PERSONAL_CENTER");
   assert.deepEqual(client.usageRecords, []);
 });
@@ -1255,7 +1354,7 @@ test("persisted prototype state round-trips with a version", () => {
   );
 
   assert.equal(restored.client.userId, CLIENT_USER_ID);
-  assert.equal(JSON.parse(serializePrototype(business, client)).version, 6);
+  assert.equal(JSON.parse(serializePrototype(business, client)).version, 7);
   assert.equal(restored.business.users.length, business.users.length);
   assert.equal(restored.business.numbers.length, business.numbers.length);
 });

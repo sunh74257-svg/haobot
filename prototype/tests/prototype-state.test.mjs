@@ -128,6 +128,27 @@ test("fixtures expose valid package scope information", () => {
   }
 });
 
+test("verification code fixtures expose every status with valid relationships", () => {
+  const state = createPrototypeState();
+
+  assert.ok(Array.isArray(state.verificationCodeOrders));
+  assert.deepEqual(
+    new Set(state.verificationCodeOrders.map((row) => row.status)),
+    new Set(["PENDING", "PROCESSING", "COMPLETED", "EXPIRED", "FAILED"]),
+  );
+  for (const order of state.verificationCodeOrders) {
+    const rental = state.rentals.find((row) => row.id === order.rentalId);
+    const number = state.numbers.find((row) => row.id === order.numberId);
+    const user = state.users.find((row) => row.userId === order.userId);
+    assert.ok(rental, `${order.requestNo} has no rental`);
+    assert.ok(number, `${order.requestNo} has no number`);
+    assert.ok(user, `${order.requestNo} has no user`);
+    assert.equal(rental.numberId, order.numberId);
+    assert.equal(rental.userId, order.userId);
+    assert.equal(rental.userName, order.userName);
+  }
+});
+
 test("filtered selections persist when number filters change", () => {
   const firstSelection = toggleFilteredSelection([], [1, 2], true);
   const secondSelection = toggleFilteredSelection(firstSelection, [3], true);
@@ -201,6 +222,28 @@ test("timed synchronization expires the due recharge order without affecting lat
     "EXPIRED",
   );
   assert.equal(getRechargeOrderMetrics(next, next.now).pendingCount, 1);
+});
+
+test("timed synchronization expires a pending code request without consuming quota", () => {
+  const state = createPrototypeState();
+  assert.ok(Array.isArray(state.verificationCodeOrders));
+  const pending = state.verificationCodeOrders.find(
+    (order) => order.status === "PENDING",
+  );
+  const usedUsageCount = state.rentals.find(
+    (rental) => rental.id === pending.rentalId,
+  ).usedUsageCount;
+
+  const next = stateTools.synchronizeTimedState(state, pending.expiresAt);
+
+  assert.equal(
+    next.verificationCodeOrders.find((order) => order.id === pending.id).status,
+    "EXPIRED",
+  );
+  assert.equal(
+    next.rentals.find((rental) => rental.id === pending.rentalId).usedUsageCount,
+    usedUsageCount,
+  );
 });
 
 test("overview metrics derive status distribution and daily revenue from state", () => {
