@@ -128,6 +128,52 @@ test("fixtures expose valid package scope information", () => {
   }
 });
 
+test("fixtures expose three unique TG administrators and code-safe notifications", () => {
+  const state = createPrototypeState();
+  assert.equal(state.tgAdminAccounts.length, 3);
+  assert.equal(
+    new Set(state.tgAdminAccounts.map((row) => row.tgUserId)).size,
+    3,
+  );
+  assert.equal(
+    new Set(state.tgAdminAccounts.map((row) => row.backendOperator)).size,
+    3,
+  );
+  assert.equal(
+    state.tgAdminAccounts.filter(
+      (row) => row.enabled && row.notifyNewOrders,
+    ).length,
+    2,
+  );
+  for (const notification of state.tgAdminNotifications) {
+    assert.ok(
+      state.tgAdminAccounts.some((admin) => admin.id === notification.adminId),
+    );
+    assert.ok(
+      state.verificationCodeOrders.some(
+        (order) => order.id === notification.orderId,
+      ),
+    );
+    assert.equal("verificationCode" in notification, false);
+    assert.equal("maskedCode" in notification, false);
+  }
+});
+
+test("verification fixtures use stable TG administrator owners and timelines", () => {
+  const state = createPrototypeState();
+  for (const order of state.verificationCodeOrders) {
+    assert.ok(Array.isArray(order.timeline));
+    if (["PROCESSING", "COMPLETED", "FAILED"].includes(order.status)) {
+      assert.ok(
+        state.tgAdminAccounts.some(
+          (admin) => String(admin.id) === order.claimedBy,
+        ),
+      );
+      assert.equal(order.handler, order.claimedBy);
+    }
+  }
+});
+
 test("verification code fixtures expose every status with valid relationships", () => {
   const state = createPrototypeState();
 

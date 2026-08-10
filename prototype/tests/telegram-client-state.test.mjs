@@ -96,7 +96,7 @@ function assertVersionThreeMutationRejected(mutate, label) {
   assert.deepEqual(restored.client, fallbackClient, label);
 }
 
-test("migrates an actual base-version v3 payload to v7 without losing state", () => {
+test("migrates an actual base-version v3 payload to v8 without losing state", () => {
   const payload = createActualBaseVersionThreePayload();
   payload.business.rechargeSettings.receivingAddress = "TLegacySharedAddress";
   payload.business.rechargeSettings.minBaseAmount = 20;
@@ -120,7 +120,7 @@ test("migrates an actual base-version v3 payload to v7 without losing state", ()
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 7);
+  assert.equal(TELEGRAM_STATE_VERSION, 8);
   assert.deepEqual({
     users: restored.business.users,
     rentals: restored.business.rentals,
@@ -252,7 +252,7 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
   const fallbackClient = createTelegramClientState();
   assert.notDeepEqual(client, fallbackClient);
   const restored = loadPersistedPrototype(payload, fallback, fallbackClient);
-  assert.equal(TELEGRAM_STATE_VERSION, 7);
+  assert.equal(TELEGRAM_STATE_VERSION, 8);
   assert.notDeepEqual(restored.business, fallback);
   assert.equal(restored.business.now, "2026-08-01T12:00:00Z");
   assert.equal(
@@ -270,6 +270,7 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
     {
       ...business,
       verificationCodeOrders: [],
+      tgAdminNotifications: [],
       rechargeOrders: business.rechargeOrders.map((order) => ({
         ...order,
         fromAddress: null,
@@ -350,7 +351,7 @@ test("migrates v5 recharge orders with a null sender address", () => {
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 7);
+  assert.equal(TELEGRAM_STATE_VERSION, 8);
   assert.equal(restored.business.now, payload.business.now);
   assert.equal(restored.client.scene, payload.client.scene);
   assert.ok(
@@ -389,7 +390,7 @@ test("version 6 rejects blank non-null recharge sender addresses", () => {
   assert.deepEqual(restored.client, fallbackClient);
 });
 
-test("migrates version 6 by adding empty code-order state without losing data", () => {
+test("migrates version 6 through v8 without losing legacy business data", () => {
   const payload = JSON.parse(serializePrototype(
     createPrototypeState(),
     createTelegramClientState(),
@@ -408,10 +409,12 @@ test("migrates version 6 by adding empty code-order state without losing data", 
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 7);
+  assert.equal(TELEGRAM_STATE_VERSION, 8);
   assert.deepEqual(restored.business, {
     ...legacyBusiness,
     verificationCodeOrders: [],
+    tgAdminAccounts: createPrototypeState().tgAdminAccounts,
+    tgAdminNotifications: [],
   });
   assert.deepEqual(restored.client, {
     ...legacyClient,
@@ -419,7 +422,47 @@ test("migrates version 6 by adding empty code-order state without losing data", 
   });
 });
 
-test("version 7 persists a valid active code order reference", () => {
+test("migrates version 7 with TG administrators and stable handlers", () => {
+  const payload = JSON.parse(serializePrototype(
+    createPrototypeState(),
+    createTelegramClientState(),
+  ));
+  payload.version = 7;
+  delete payload.business.tgAdminAccounts;
+  delete payload.business.tgAdminNotifications;
+  for (const order of payload.business.verificationCodeOrders) {
+    delete order.claimedBy;
+    delete order.timeline;
+    if (order.handler === "1") order.handler = "vast";
+  }
+  payload.business.now = "2026-08-10T02:00:00Z";
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(payload),
+    createPrototypeState(),
+    createTelegramClientState(),
+  );
+  const serialized = JSON.parse(serializePrototype(
+    restored.business,
+    restored.client,
+  ));
+
+  assert.equal(serialized.version, 8);
+  assert.equal(restored.business.tgAdminAccounts.length, 3);
+  assert.ok(
+    restored.business.verificationCodeOrders.every(
+      (order) => Array.isArray(order.timeline),
+    ),
+  );
+  assert.equal(
+    restored.business.verificationCodeOrders.find(
+      (order) => order.status === "PROCESSING",
+    ).claimedBy,
+    "1",
+  );
+});
+
+test("version 8 persists a valid active code order reference", () => {
   const paid = createPaidClientRental();
   const requested = telegramClientState.startClientVerificationCodeRequest(
     paid.business,
@@ -442,7 +485,7 @@ test("version 7 persists a valid active code order reference", () => {
   assert.equal(restored.client.activeCodeOrderId, requested.order.id);
 });
 
-test("version 7 rejects an active code order owned by another user or rental", () => {
+test("version 8 rejects an active code order owned by another user or rental", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const business = createPrototypeState();
@@ -471,7 +514,7 @@ test("version 7 rejects an active code order owned by another user or rental", (
   }
 });
 
-test("version 7 rejects malformed code orders and dangling active references", () => {
+test("version 8 rejects malformed code orders and dangling active references", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const malformed = JSON.parse(serializePrototype(
@@ -512,7 +555,7 @@ test("version 7 rejects malformed code orders and dangling active references", (
   }
 });
 
-test("version 7 rejects two active code orders for the same rental", () => {
+test("version 8 rejects two active code orders for the same rental", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const business = createPrototypeState();
@@ -537,7 +580,7 @@ test("version 7 rejects two active code orders for the same rental", () => {
   });
 });
 
-test("version 7 rejects code orders whose expiry is not exactly five minutes", () => {
+test("version 8 rejects code orders whose expiry is not exactly five minutes", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const business = createPrototypeState();
@@ -557,7 +600,7 @@ test("version 7 rejects code orders whose expiry is not exactly five minutes", (
   });
 });
 
-test("version 7 rejects invalid verification code timestamp ordering", () => {
+test("version 8 rejects invalid verification code timestamp ordering", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const cases = [
@@ -584,6 +627,88 @@ test("version 7 rejects invalid verification code timestamp ordering", () => {
       `${status}.${field}=${value} must be rejected`,
     );
   }
+});
+
+test("version 8 rejects malformed TG administrators and notification relations", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const cases = [];
+
+  const duplicateTgUser = createPrototypeState();
+  duplicateTgUser.tgAdminAccounts[1].tgUserId =
+    duplicateTgUser.tgAdminAccounts[0].tgUserId;
+  cases.push(duplicateTgUser);
+
+  const duplicateOperator = createPrototypeState();
+  duplicateOperator.tgAdminAccounts[1].backendOperator =
+    duplicateOperator.tgAdminAccounts[0].backendOperator;
+  cases.push(duplicateOperator);
+
+  const danglingAdmin = createPrototypeState();
+  danglingAdmin.tgAdminNotifications[0].adminId = 999;
+  cases.push(danglingAdmin);
+
+  const danglingOrder = createPrototypeState();
+  danglingOrder.tgAdminNotifications[0].orderId = 999;
+  cases.push(danglingOrder);
+
+  const duplicateNotification = createPrototypeState();
+  duplicateNotification.tgAdminNotifications.push({
+    ...structuredClone(duplicateNotification.tgAdminNotifications[0]),
+    id: 999,
+  });
+  cases.push(duplicateNotification);
+
+  const notificationWithCode = createPrototypeState();
+  notificationWithCode.tgAdminNotifications[0].verificationCode = "729184";
+  cases.push(notificationWithCode);
+
+  const missingOwner = createPrototypeState();
+  const processing = missingOwner.verificationCodeOrders.find(
+    (order) => order.status === "PROCESSING",
+  );
+  processing.claimedBy = "999";
+  processing.handler = "999";
+  cases.push(missingOwner);
+
+  for (const business of cases) {
+    assert.deepEqual(
+      loadPersistedPrototype(
+        serializePrototype(business, createTelegramClientState()),
+        fallbackBusiness,
+        fallbackClient,
+      ),
+      { business: fallbackBusiness, client: fallbackClient },
+    );
+  }
+});
+
+test("customer verification requests fan out notifications once", () => {
+  const paid = createPaidClientRental();
+  const requested = telegramClientState.startClientVerificationCodeRequest(
+    paid.business,
+    paid.client,
+    paid.order.id,
+    "2026-07-30T08:30:40Z",
+  );
+  const repeated = telegramClientState.startClientVerificationCodeRequest(
+    requested.business,
+    requested.client,
+    paid.order.id,
+    "2026-07-30T08:30:41Z",
+  );
+  const recipients = repeated.business.tgAdminAccounts.filter(
+    (admin) => admin.enabled && admin.notifyNewOrders,
+  );
+  const rows = repeated.business.tgAdminNotifications.filter(
+    (notification) => notification.orderId === requested.order.id,
+  );
+
+  assert.equal(rows.length, recipients.length);
+  assert.deepEqual(
+    rows.map((row) => row.adminId).sort((a, b) => a - b),
+    recipients.map((row) => row.id).sort((a, b) => a - b),
+  );
 });
 
 test("migrates legitimate v4 float tails into exact v5 cents", () => {
@@ -1466,7 +1591,7 @@ test("persisted prototype state round-trips with a version", () => {
   );
 
   assert.equal(restored.client.userId, CLIENT_USER_ID);
-  assert.equal(JSON.parse(serializePrototype(business, client)).version, 7);
+  assert.equal(JSON.parse(serializePrototype(business, client)).version, 8);
   assert.equal(restored.business.users.length, business.users.length);
   assert.equal(restored.business.numbers.length, business.numbers.length);
 });

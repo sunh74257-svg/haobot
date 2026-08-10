@@ -1,4 +1,8 @@
-import { paginateRows, sortNumbersByPriority } from "./prototype-state.mjs";
+import {
+  paginateRows,
+  sortNumbersByPriority,
+  tgAdminAccountFixtures,
+} from "./prototype-state.mjs";
 import {
   cancelRechargeOrder,
   confirmRechargeOrder,
@@ -18,13 +22,17 @@ import {
 import {
   createVerificationCodeOrder,
 } from "./verification-code-order-state.mjs";
+import {
+  ensureVerificationCodeOrderNotifications,
+} from "./tg-admin-notification-state.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
-export const TELEGRAM_STATE_VERSION = 7;
+export const TELEGRAM_STATE_VERSION = 8;
 const VERSION_THREE = 3;
 const VERSION_FOUR = 4;
 const VERSION_FIVE = 5;
 const VERSION_SIX = 6;
+const VERSION_SEVEN = 7;
 const DEFAULT_REQUIRED_CONFIRMATIONS = 12;
 const FUND_CATEGORY_VALUES = new Set(Object.values(FUND_CATEGORIES));
 const REFERENCE_TYPE_VALUES = new Set(Object.values(REFERENCE_TYPES));
@@ -155,6 +163,14 @@ function everyRow(collection, validator) {
 function hasUniqueValues(collection, selector) {
   const values = collection.map(selector);
   return new Set(values).size === values.length;
+}
+
+function hasExactKeys(record, keys) {
+  if (!isRecord(record)) return false;
+  const actualKeys = Object.keys(record).sort();
+  const expectedKeys = [...keys].sort();
+  return actualKeys.length === expectedKeys.length &&
+    actualKeys.every((key, index) => key === expectedKeys[index]);
 }
 
 function isNumberRow(row) {
@@ -373,7 +389,7 @@ function isRechargeOrderRow(row) {
     isRechargeOrderStatusMatrixValid(row);
 }
 
-function isVerificationCodeOrderRow(row) {
+function isVersionSevenVerificationCodeOrderRow(row) {
   const hasVerificationCode = typeof row?.verificationCode === "string" &&
     /^\d{5,6}$/.test(row.verificationCode);
   const hasMaskedCode = typeof row?.maskedCode === "string" &&
@@ -441,6 +457,100 @@ function isVerificationCodeOrderRow(row) {
   ) && hasNoResult;
 }
 
+const VERIFICATION_TIMELINE_EVENTS = new Set([
+  "CLAIMED",
+  "COMPLETED",
+  "FAILED",
+  "RELEASED",
+  "EXPIRED",
+  "MIGRATED_RELEASE",
+]);
+const VERIFICATION_TIMELINE_SOURCES = new Set([
+  "WEB_ADMIN",
+  "TG_ADMIN_BOT",
+  "SYSTEM",
+  "MIGRATION",
+]);
+
+function isVerificationTimelineRow(row) {
+  return hasExactKeys(row, [
+    "id",
+    "event",
+    "adminId",
+    "source",
+    "reason",
+    "createdAt",
+  ]) &&
+    Number.isInteger(row.id) && row.id >= 1 &&
+    VERIFICATION_TIMELINE_EVENTS.has(row.event) &&
+    (row.adminId === null || Number.isInteger(row.adminId)) &&
+    VERIFICATION_TIMELINE_SOURCES.has(row.source) &&
+    (row.reason === null || isNonEmptyString(row.reason)) &&
+    isTimestamp(row.createdAt);
+}
+
+function isVerificationCodeOrderRow(row) {
+  if (!isVersionSevenVerificationCodeOrderRow(row) ||
+    !(row.claimedBy === null || /^\d+$/.test(row.claimedBy)) ||
+    !Array.isArray(row.timeline) ||
+    !row.timeline.every(isVerificationTimelineRow) ||
+    !hasUniqueValues(row.timeline, (event) => event.id)) {
+    return false;
+  }
+  if (["PROCESSING", "COMPLETED", "FAILED"].includes(row.status)) {
+    return row.claimedBy !== null && row.handler === row.claimedBy;
+  }
+  if (row.status === "PENDING") {
+    return row.claimedBy === null && row.handler === null;
+  }
+  return row.claimedBy === null || row.handler === row.claimedBy;
+}
+
+function isTgAdminAccountRow(row) {
+  return hasExactKeys(row, [
+    "id",
+    "tgUserId",
+    "username",
+    "displayName",
+    "backendOperator",
+    "enabled",
+    "notifyNewOrders",
+    "createdAt",
+    "updatedAt",
+  ]) &&
+    Number.isInteger(row.id) && row.id >= 1 &&
+    isNonEmptyString(row.tgUserId) &&
+    isNonEmptyString(row.username) &&
+    isNonEmptyString(row.displayName) &&
+    isNonEmptyString(row.backendOperator) &&
+    typeof row.enabled === "boolean" &&
+    typeof row.notifyNewOrders === "boolean" &&
+    isTimestamp(row.createdAt) &&
+    isTimestamp(row.updatedAt);
+}
+
+function isTgAdminNotificationRow(row) {
+  return hasExactKeys(row, [
+    "id",
+    "orderId",
+    "adminId",
+    "deliveryStatus",
+    "readAt",
+    "deliveredAt",
+    "updatedAt",
+  ]) &&
+    Number.isInteger(row.id) && row.id >= 1 &&
+    Number.isInteger(row.orderId) && row.orderId >= 1 &&
+    Number.isInteger(row.adminId) && row.adminId >= 1 &&
+    ["DELIVERED", "FAILED"].includes(row.deliveryStatus) &&
+    isNullableTimestamp(row.readAt) &&
+    isNullableTimestamp(row.deliveredAt) &&
+    isTimestamp(row.updatedAt) &&
+    (row.deliveryStatus === "DELIVERED"
+      ? isTimestamp(row.deliveredAt)
+      : row.deliveredAt === null);
+}
+
 function hasValidVerificationCodeCollections(business) {
   const orders = business.verificationCodeOrders;
   const activeOrders = orders.filter((order) =>
@@ -460,6 +570,43 @@ function hasValidVerificationCodeCollections(business) {
       rental.userId === order.userId &&
       rental.userName === order.userName &&
       user.userName === order.userName;
+  });
+}
+
+function hasValidTgAdminCollections(business) {
+  const admins = business.tgAdminAccounts;
+  const notifications = business.tgAdminNotifications;
+  if (!everyRow(admins, isTgAdminAccountRow) ||
+    !everyRow(notifications, isTgAdminNotificationRow) ||
+    !hasUniqueValues(admins, (admin) => admin.id) ||
+    !hasUniqueValues(admins, (admin) => admin.tgUserId) ||
+    !hasUniqueValues(admins, (admin) => admin.backendOperator) ||
+    !hasUniqueValues(notifications, (notification) => notification.id) ||
+    !hasUniqueValues(
+      notifications,
+      (notification) => `${notification.orderId}:${notification.adminId}`,
+    )) {
+    return false;
+  }
+  const adminIds = new Set(admins.map((admin) => admin.id));
+  const orderIds = new Set(
+    business.verificationCodeOrders.map((order) => order.id),
+  );
+  if (!notifications.every(
+    (notification) =>
+      adminIds.has(notification.adminId) && orderIds.has(notification.orderId),
+  )) {
+    return false;
+  }
+  return business.verificationCodeOrders.every((order) => {
+    const timelineAdminsAreValid = order.timeline.every(
+      (event) => event.adminId === null || adminIds.has(event.adminId),
+    );
+    if (!timelineAdminsAreValid) return false;
+    if (order.claimedBy === null) return true;
+    const owner = admins.find((admin) => String(admin.id) === order.claimedBy);
+    if (!owner) return false;
+    return order.status !== "PROCESSING" || owner.enabled;
   });
 }
 
@@ -852,10 +999,20 @@ function isValidVersionSixBusinessState(business) {
   );
 }
 
+function isValidVersionSevenBusinessState(business) {
+  return isValidVersionSixBusinessState(business) &&
+    everyRow(
+      business.verificationCodeOrders,
+      isVersionSevenVerificationCodeOrderRow,
+    ) &&
+    hasValidVerificationCodeCollections(business);
+}
+
 function isValidBusinessState(business) {
   return isValidVersionSixBusinessState(business) &&
     everyRow(business.verificationCodeOrders, isVerificationCodeOrderRow) &&
-    hasValidVerificationCodeCollections(business);
+    hasValidVerificationCodeCollections(business) &&
+    hasValidTgAdminCollections(business);
 }
 
 function normalizeLegacyRechargeFromAddresses(business) {
@@ -1088,9 +1245,140 @@ function migrateVersionSixToSeven(parsed) {
     throw new Error("invalid version 6 state");
   }
   const migrated = structuredClone(parsed);
-  migrated.version = 7;
+  migrated.version = VERSION_SEVEN;
   migrated.business.verificationCodeOrders = [];
   migrated.client.activeCodeOrderId = null;
+  return migrated;
+}
+
+function timelineEvent(id, event, adminId, source, reason, createdAt) {
+  return { id, event, adminId, source, reason, createdAt };
+}
+
+function createMigratedTimeline(order, ownerId) {
+  const adminId = ownerId === null ? null : Number(ownerId);
+  const timeline = [];
+  if (order.processingAt && adminId !== null) {
+    timeline.push(timelineEvent(
+      timeline.length + 1,
+      "CLAIMED",
+      adminId,
+      "WEB_ADMIN",
+      null,
+      order.processingAt,
+    ));
+  }
+  if (order.status === "COMPLETED") {
+    timeline.push(timelineEvent(
+      timeline.length + 1,
+      "COMPLETED",
+      adminId,
+      "WEB_ADMIN",
+      null,
+      order.completedAt,
+    ));
+  } else if (order.status === "FAILED") {
+    timeline.push(timelineEvent(
+      timeline.length + 1,
+      "FAILED",
+      adminId,
+      "WEB_ADMIN",
+      order.failureReason,
+      order.failedAt,
+    ));
+  } else if (order.status === "EXPIRED") {
+    timeline.push(timelineEvent(
+      timeline.length + 1,
+      "EXPIRED",
+      adminId,
+      "SYSTEM",
+      null,
+      order.expiresAt,
+    ));
+  }
+  return timeline;
+}
+
+function migrateVersionSevenToEight(parsed) {
+  if (
+    !isRecord(parsed) ||
+    parsed.version !== VERSION_SEVEN ||
+    !isValidVersionSevenBusinessState(parsed.business) ||
+    !isValidClientState(parsed.client, parsed.business)
+  ) {
+    throw new Error("invalid version 7 state");
+  }
+  const migrated = structuredClone(parsed);
+  migrated.version = TELEGRAM_STATE_VERSION;
+  migrated.business.tgAdminAccounts = structuredClone(tgAdminAccountFixtures);
+  migrated.business.tgAdminNotifications = [];
+  const adminByOperator = new Map(
+    migrated.business.tgAdminAccounts.flatMap((admin) => [
+      [admin.backendOperator, admin],
+      [String(admin.id), admin],
+    ]),
+  );
+
+  for (const order of migrated.business.verificationCodeOrders) {
+    const legacyHandler = order.handler;
+    let owner = legacyHandler === null ? null : adminByOperator.get(legacyHandler);
+    if (!owner && legacyHandler !== null && order.status !== "PROCESSING") {
+      const id = Math.max(
+        0,
+        ...migrated.business.tgAdminAccounts.map((admin) => admin.id),
+      ) + 1;
+      owner = {
+        id,
+        tgUserId: `legacy-${id}`,
+        username: `legacy_admin_${id}`,
+        displayName: legacyHandler,
+        backendOperator: legacyHandler,
+        enabled: false,
+        notifyNewOrders: false,
+        createdAt: migrated.business.now,
+        updatedAt: migrated.business.now,
+      };
+      migrated.business.tgAdminAccounts.push(owner);
+      adminByOperator.set(owner.backendOperator, owner);
+      adminByOperator.set(String(owner.id), owner);
+    }
+
+    if (order.status === "PROCESSING" && !owner) {
+      order.status = "PENDING";
+      order.handler = null;
+      order.claimedBy = null;
+      order.processingAt = null;
+      order.timeline = [timelineEvent(
+        1,
+        "MIGRATED_RELEASE",
+        null,
+        "MIGRATION",
+        "旧处理人无法映射，订单已自动释放",
+        migrated.business.now,
+      )];
+      continue;
+    }
+
+    const ownerId = owner === null ? null : String(owner.id);
+    order.handler = ownerId;
+    order.claimedBy = ownerId;
+    order.timeline = createMigratedTimeline(order, ownerId);
+  }
+
+  let business = migrated.business;
+  for (const order of business.verificationCodeOrders) {
+    if (!["PENDING", "PROCESSING"].includes(order.status)) continue;
+    business = ensureVerificationCodeOrderNotifications(
+      business,
+      order.id,
+      business.now,
+    ).business;
+  }
+  migrated.business = business;
+  if (!isValidBusinessState(migrated.business) ||
+    !isValidClientState(migrated.client, migrated.business)) {
+    throw new Error("invalid migrated version 8 state");
+  }
   return migrated;
 }
 
@@ -1113,6 +1401,9 @@ export function loadPersistedPrototype(
     }
     if (parsed.version === VERSION_SIX) {
       parsed = migrateVersionSixToSeven(parsed);
+    }
+    if (parsed.version === VERSION_SEVEN) {
+      parsed = migrateVersionSevenToEight(parsed);
     }
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||
@@ -1583,12 +1874,20 @@ export function startClientVerificationCodeRequest(
     clientState.userId,
     nowIso,
   );
+  const notified = ensureVerificationCodeOrderNotifications(
+    result.business,
+    result.order.id,
+    nowIso,
+  );
+  const order = notified.business.verificationCodeOrders.find(
+    (item) => item.id === result.order.id,
+  );
   const client = structuredClone(clientState);
   client.activeRentalId = rentalId;
-  client.activeCodeOrderId = result.order.id;
+  client.activeCodeOrderId = order.id;
   client.scene = "CODE_WAITING";
   delete client.lastVerificationCode;
-  return { business: result.business, client, order: result.order };
+  return { business: notified.business, client, order };
 }
 
 export function synchronizeClientVerificationCode(
