@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import type { ReactElement, ReactNode } from "react";
+import React, { type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import TestRenderer, { act } from "react-test-renderer";
 
+import { createPrototypeState } from "../app/prototype-state.mjs";
 import { BotMessage, InlineKeyboard } from "../app/telegram-chat-ui";
 import {
   PersonalCenterScene,
   PersonalCenterScenes,
 } from "../app/telegram-personal-center";
-import * as TelegramClientScenes from "../app/telegram-client";
+import TelegramClientPrototype, * as TelegramClientScenes from
+  "../app/telegram-client";
+import { createTelegramClientState } from "../app/telegram-client-state.mjs";
+import {
+  claimVerificationCodeOrder,
+  completeVerificationCodeOrder,
+} from "../app/verification-code-order-state.mjs";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
+  .IS_REACT_ACT_ENVIRONMENT = true;
 
 const nowIso = "2026-07-30T08:25:40Z";
 
@@ -128,6 +139,94 @@ function telegramClientScene(name: string) {
   return scene as (props: any) => ReactElement;
 }
 
+function textContent(node: TestRenderer.ReactTestInstance): string {
+  return node.children.map((child) =>
+    typeof child === "string" ? child : textContent(child)
+  ).join("");
+}
+
+function findButtonByText(
+  root: TestRenderer.ReactTestInstance,
+  label: string,
+) {
+  const button = root.findAllByType("button").find(
+    (item) => textContent(item) === label,
+  );
+  assert.ok(button, `missing button: ${label}`);
+  return button;
+}
+
+function clientForCodeOrder(
+  business: ReturnType<typeof createPrototypeState>,
+  status: "PENDING" | "COMPLETED",
+) {
+  const order = business.verificationCodeOrders.find(
+    (item) => item.status === status,
+  );
+  assert.ok(order);
+  return {
+    ...createTelegramClientState(),
+    scene: status === "PENDING" ? "CODE_WAITING" : "CODE_SUCCESS",
+    activeRentalId: order.rentalId,
+    activeCodeOrderId: order.id,
+    ...(status === "COMPLETED"
+      ? {
+          lastVerificationCode: order.verificationCode,
+          usageRecords: [{
+            id: 1,
+            rentalId: order.rentalId,
+            numberId: order.numberId,
+            codeOrderId: order.id,
+            platform: "Telegram",
+            receivedAt: order.completedAt,
+            verificationCode: order.verificationCode,
+            deducted: true,
+            result: "SUCCESS",
+          }],
+        }
+      : {}),
+  };
+}
+
+function CodeClientHarness({
+  initialBusiness,
+  initialClient,
+  replacementBusiness,
+}: {
+  initialBusiness: ReturnType<typeof createPrototypeState>;
+  initialClient: any;
+  replacementBusiness?: ReturnType<typeof createPrototypeState>;
+}) {
+  const [business, setBusiness] = React.useState(initialBusiness);
+  const [client, setClient] = React.useState<any>(initialClient);
+  return (
+    <>
+      <TelegramClientPrototype
+        businessState={business}
+        setBusinessState={setBusiness}
+        clientState={client}
+        setClientState={setClient}
+        nowIso={nowIso}
+        onReturnAdmin={() => {}}
+      />
+      <output
+        data-testid="code-client-state"
+        data-client-scene={client.scene}
+        data-active-code-order-id={client.activeCodeOrderId}
+      />
+      {replacementBusiness && (
+        <button onClick={() => setBusiness(replacementBusiness)}>
+          后台完成订单
+        </button>
+      )}
+    </>
+  );
+}
+
+function codeClientProbe(root: TestRenderer.ReactTestInstance) {
+  return root.findByProps({ "data-testid": "code-client-state" });
+}
+
 test("manual-code entry and confirmation use the 获取验证码 action label", () => {
   const RentalDetailScene = telegramClientScene("RentalDetailScene");
   const CodeConfirmScene = telegramClientScene("CodeConfirmScene");
@@ -232,6 +331,97 @@ test("failed scene explains no deduction and offers retry", () => {
   assert.match(markup, /未收到短信/);
   assert.match(markup, />重新获取</);
   assert.match(markup, />返回租赁详情</);
+});
+
+test("mounted waiting client stays on rental detail after explicit return", async () => {
+  const business = createPrototypeState();
+  const client = clientForCodeOrder(business, "PENDING");
+  const activeCodeOrderId = client.activeCodeOrderId;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <CodeClientHarness
+        initialBusiness={business}
+        initialClient={client}
+      />,
+      { createNodeMock: () => null },
+    );
+  });
+
+  await act(async () => {
+    findButtonByText(renderer.root, "返回租赁详情").props.onClick();
+  });
+
+  const probe = codeClientProbe(renderer.root);
+  assert.equal(probe.props["data-client-scene"], "RENTAL_DETAIL");
+  assert.equal(probe.props["data-active-code-order-id"], activeCodeOrderId);
+});
+
+test("mounted completed client stays on usage records after explicit navigation", async () => {
+  const business = createPrototypeState();
+  const client = clientForCodeOrder(business, "COMPLETED");
+  const activeCodeOrderId = client.activeCodeOrderId;
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <CodeClientHarness
+        initialBusiness={business}
+        initialClient={client}
+      />,
+      { createNodeMock: () => null },
+    );
+  });
+
+  await act(async () => {
+    findButtonByText(renderer.root, "查看使用记录").props.onClick();
+  });
+
+  const probe = codeClientProbe(renderer.root);
+  assert.equal(probe.props["data-client-scene"], "USAGE_RECORDS");
+  assert.equal(probe.props["data-active-code-order-id"], activeCodeOrderId);
+});
+
+test("mounted waiting client automatically receives a completed business result", async () => {
+  const business = createPrototypeState();
+  const pending = business.verificationCodeOrders.find(
+    (item) => item.status === "PENDING",
+  );
+  assert.ok(pending);
+  const client = clientForCodeOrder(business, "PENDING");
+  const claimed = claimVerificationCodeOrder(
+    business,
+    pending.id,
+    "vast",
+    "2026-07-30T08:26:00Z",
+  );
+  const completed = completeVerificationCodeOrder(
+    claimed,
+    pending.id,
+    "vast",
+    "492761",
+    "2026-07-30T08:27:00Z",
+  );
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <CodeClientHarness
+        initialBusiness={business}
+        initialClient={client}
+        replacementBusiness={completed}
+      />,
+      { createNodeMock: () => null },
+    );
+  });
+
+  await act(async () => {
+    findButtonByText(renderer.root, "后台完成订单").props.onClick();
+  });
+
+  assert.equal(
+    codeClientProbe(renderer.root).props["data-client-scene"],
+    "CODE_SUCCESS",
+  );
+  assert.match(textContent(renderer.root), /492761/);
 });
 
 test("code request handler has no timer or hard-coded automatic code path", () => {

@@ -1356,6 +1356,7 @@ export default function TelegramClientPrototype({
   };
 
   useEffect(() => {
+    if (clientState.scene !== "CODE_WAITING") return;
     const synchronized = synchronizeClientVerificationCode(
       businessState,
       clientState,
