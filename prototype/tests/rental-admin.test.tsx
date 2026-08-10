@@ -369,6 +369,34 @@ test("verification queue exposes TG administrator settings and Bot entries", asy
   }
 });
 
+test("administrator Bot entry returns to the exact backend code order", async () => {
+  const harness = await renderRentalAdminWithPersistedState(createPrototypeState());
+  try {
+    await clickButton(harness.renderer.root, "管理员Bot原型");
+    assert.match(textContent(harness.renderer.root), /Haobot 管理员助手/);
+    const orderCard = harness.renderer.root.findAll(
+      (node) => node.props["data-admin-order-id"] === 201,
+    )[0];
+    assert.ok(orderCard);
+    const backendButton = orderCard.findAllByType("button").find(
+      (button) => textContent(button) === "后台查看",
+    );
+    assert.ok(backendButton);
+    await act(async () => backendButton.props.onClick());
+    const rendered = textContent(harness.renderer.root);
+    assert.match(rendered, /收码订单详情/);
+    assert.match(rendered, /GYCODE20260730082400201/);
+    assert.ok(
+      harness.renderer.root.findAllByType("button").some(
+        (button) => textContent(button).includes("收码订单") &&
+          button.props.className === "active",
+      ),
+    );
+  } finally {
+    await harness.unmountAndRestoreWindow();
+  }
+});
+
 test("vast claims and completes a verification code order exactly once", async () => {
   const VerificationCodeOrdersPage = RentalAdminModule.VerificationCodeOrdersPage;
   assert.equal(typeof VerificationCodeOrdersPage, "function");

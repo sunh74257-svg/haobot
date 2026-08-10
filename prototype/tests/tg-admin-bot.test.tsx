@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { useState } from "react";
+import TestRenderer, { act } from "react-test-renderer";
+
+import TgAdminBotPrototype from "../app/tg-admin-bot";
+import { createPrototypeState } from "../app/prototype-state.mjs";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
+  .IS_REACT_ACT_ENVIRONMENT = true;
+
+function textContent(node: TestRenderer.ReactTestInstance): string {
+  return node.children.map((child) =>
+    typeof child === "string" ? child : textContent(child)
+  ).join("");
+}
+
+function findOrder(root: TestRenderer.ReactTestInstance, orderId: number) {
+  const order = root.findAll(
+    (node) => node.props["data-admin-order-id"] === orderId,
+  )[0];
+  assert.ok(order, `missing administrator Bot order ${orderId}`);
+  return order;
+}
+
+async function clickOrderAction(
+  root: TestRenderer.ReactTestInstance,
+  orderId: number,
+  label: string,
+) {
+  const button = findOrder(root, orderId).findAllByType("button").find(
+    (item) => textContent(item) === label,
+  );
+  assert.ok(button, `missing ${label} for order ${orderId}`);
+  await act(async () => button.props.onClick());
+  return button;
+}
+
+test("administrator Bot renders the complete private-message order card", async () => {
+  const state = createPrototypeState();
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <TgAdminBotPrototype
+        businessState={state}
+        setBusinessState={() => {}}
+        nowIso={state.now}
+        initialAdminId={1}
+        onReturnAdmin={() => {}}
+        onOpenBackendOrder={() => {}}
+      />,
+    );
+  });
+  const rendered = textContent(renderer.root);
+  for (const label of [
+    "Haobot 管理员助手",
+    "管理员账号",
+    "GYCODE20260730082400201",
+    "+888 0576 3924",
+    "vast_0427",
+    "TG82075421",
+    "领取处理",
+    "提交验证码",
+    "标记失败",
+    "后台查看",
+    "刷新状态",
+  ]) {
+    assert.ok(rendered.includes(label), `missing ${label}`);
+  }
+});
+
+test("first TG administrator claim wins and the owner completes with a masked history", async () => {
+  let latestState = createPrototypeState();
+  const opened: number[] = [];
+  function Harness() {
+    const [state, setState] = useState(latestState);
+    return <TgAdminBotPrototype
+      businessState={state}
+      setBusinessState={(next) => {
+        setState((current) => {
+          const resolved = typeof next === "function" ? next(current) : next;
+          latestState = resolved;
+          return resolved;
+        });
+      }}
+      nowIso={latestState.now}
+      initialAdminId={1}
+      onReturnAdmin={() => {}}
+      onOpenBackendOrder={(orderId) => opened.push(orderId)}
+    />;
+  }
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<Harness />);
+  });
+
+  await clickOrderAction(renderer.root, 201, "领取处理");
+  assert.equal(
+    latestState.verificationCodeOrders.find((order) => order.id === 201)
+      ?.claimedBy,
+    "1",
+  );
+  const selector = renderer.root.findByProps({ "aria-label": "管理员账号" });
+  await act(async () => selector.props.onChange({ target: { value: "2" } }));
+  assert.match(textContent(findOrder(renderer.root, 201)), /已由 @vast_admin 领取/);
+  const blockedClaim = findOrder(renderer.root, 201).findAllByType("button")
+    .find((button) => textContent(button) === "领取处理");
+  assert.ok(blockedClaim?.props.disabled);
+
+  await act(async () => selector.props.onChange({ target: { value: "1" } }));
+  const codeInput = findOrder(renderer.root, 201).findByProps({
+    "aria-label": "管理员验证码",
+  });
+  await act(async () => codeInput.props.onChange({ target: { value: "729184" } }));
+  await clickOrderAction(renderer.root, 201, "提交验证码");
+  const completed = latestState.verificationCodeOrders.find(
+    (order) => order.id === 201,
+  );
+  assert.equal(completed?.status, "COMPLETED");
+  assert.equal(completed?.maskedCode, "72•••4");
+  assert.equal(completed?.timeline.at(-1)?.source, "TG_ADMIN_BOT");
+  assert.doesNotMatch(textContent(renderer.root), /729184/);
+  assert.match(textContent(renderer.root), /72•••4/);
+
+  await clickOrderAction(renderer.root, 201, "后台查看");
+  assert.deepEqual(opened, [201]);
+});

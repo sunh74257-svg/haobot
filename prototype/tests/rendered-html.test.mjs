@@ -126,7 +126,26 @@ test("admin shell exposes a same-address telegram client entry", async () => {
   const html = await response.text();
 
   assert.match(html, /客户端原型/);
+  assert.match(html, /管理员Bot原型/);
   assert.doesNotMatch(html, /href="\/bot"/);
+});
+
+test("administrator Bot is a standalone shared-state prototype", async () => {
+  const source = await readFile(
+    new URL("../app/rental-admin.tsx", import.meta.url),
+    "utf8",
+  );
+  const botSource = await readFile(
+    new URL("../app/tg-admin-bot.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(source, /TgAdminBotPrototype/);
+  assert.match(source, /TELEGRAM_ADMIN/);
+  assert.match(botSource, /Haobot 管理员助手/);
+  assert.match(botSource, /TG_ADMIN_BOT/);
+  assert.match(botSource, /领取处理/);
+  assert.match(botSource, /后台查看/);
 });
 
 test("decimal recharge prototype exposes the complete client and admin surface", async () => {

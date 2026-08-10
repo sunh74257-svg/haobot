@@ -4,6 +4,7 @@ import {
   Activity,
   BadgeDollarSign,
   Bell,
+  Bot,
   Boxes,
   CalendarClock,
   Check,
@@ -46,6 +47,7 @@ import {
   validateNumberDraft,
 } from "./prototype-state.mjs";
 import TelegramClientPrototype from "./telegram-client";
+import TgAdminBotPrototype from "./tg-admin-bot";
 import {
   createTelegramClientState,
   loadPersistedPrototype,
@@ -116,7 +118,7 @@ type VerificationCodeOrdersPageProps = {
   focusOrderId?: number | null;
   onFocusConsumed?: () => void;
   onOpenSettings?: () => void;
-  onOpenAdminBot?: (adminId?: number) => void;
+  onOpenAdminBot?: (adminId: number) => void;
 };
 type RentalsPageProps = {
   state: BusinessState;
@@ -125,6 +127,16 @@ type RentalsPageProps = {
   nowIso: string;
   focusReferenceNo?: string | null;
   onFocusConsumed?: () => void;
+};
+type ResourceManagementPageProps = {
+  state: BusinessState;
+  setState: React.Dispatch<React.SetStateAction<BusinessState>>;
+  setToast: (message: string) => void;
+  navigate: (key: PageKey) => void;
+  nowIso: string;
+  focusCodeOrderId?: number | null;
+  onCodeOrderFocusConsumed?: () => void;
+  onOpenAdminBot: (adminId: number) => void;
 };
 
 const menus = [
@@ -182,7 +194,9 @@ function EmptyValue({ children }: { children?: React.ReactNode }) {
 export default function RentalAdminPrototype() {
   const [state, setState] = useState<any>(() => createPrototypeState());
   const [clientState, setClientState] = useState<any>(() => createTelegramClientState());
-  const [viewMode, setViewMode] = useState<"ADMIN" | "TELEGRAM">("ADMIN");
+  const [viewMode, setViewMode] = useState<
+    "ADMIN" | "TELEGRAM_CUSTOMER" | "TELEGRAM_ADMIN"
+  >("ADMIN");
   const [hydrated, setHydrated] = useState(false);
   const [activePage, setActivePage] = useState<PageKey>("overview");
   const [openedTabs, setOpenedTabs] = useState<PageKey[]>(["overview"]);
@@ -190,6 +204,8 @@ export default function RentalAdminPrototype() {
   const [nowIso, setNowIso] = useState("2026-07-30T08:25:40Z");
   const [toast, setToast] = useState("");
   const [focusedRentalReferenceNo, setFocusedRentalReferenceNo] = useState<string | null>(null);
+  const [focusedCodeOrderId, setFocusedCodeOrderId] = useState<number | null>(null);
+  const [selectedTgAdminId, setSelectedTgAdminId] = useState<number | null>(1);
 
   useEffect(() => {
     const restored = loadPersistedPrototype(
@@ -250,7 +266,7 @@ export default function RentalAdminPrototype() {
     setToast("已恢复演示数据");
   };
 
-  if (viewMode === "TELEGRAM") {
+  if (viewMode === "TELEGRAM_CUSTOMER") {
     return (
       <TelegramClientPrototype
         businessState={state}
@@ -259,6 +275,23 @@ export default function RentalAdminPrototype() {
         setClientState={setClientState}
         nowIso={nowIso}
         onReturnAdmin={() => setViewMode("ADMIN")}
+      />
+    );
+  }
+
+  if (viewMode === "TELEGRAM_ADMIN") {
+    return (
+      <TgAdminBotPrototype
+        businessState={state}
+        setBusinessState={setState}
+        nowIso={nowIso}
+        initialAdminId={selectedTgAdminId}
+        onReturnAdmin={() => setViewMode("ADMIN")}
+        onOpenBackendOrder={(orderId) => {
+          setFocusedCodeOrderId(orderId);
+          navigate("resources");
+          setViewMode("ADMIN");
+        }}
       />
     );
   }
@@ -302,7 +335,14 @@ export default function RentalAdminPrototype() {
             <Menu size={20} />
           </button>
           <div className="topbar-spacer" />
-          <button className="client-prototype-entry" onClick={() => setViewMode("TELEGRAM")}>
+          <button className="client-prototype-entry" onClick={() => {
+            setSelectedTgAdminId(state.tgAdminAccounts.find((admin: TgAdminAccount) => admin.enabled)?.id ?? null);
+            setViewMode("TELEGRAM_ADMIN");
+          }}>
+            <Bot size={15} />
+            管理员Bot原型
+          </button>
+          <button className="client-prototype-entry" onClick={() => setViewMode("TELEGRAM_CUSTOMER")}>
             <Smartphone size={15} />
             客户端原型
           </button>
@@ -365,6 +405,12 @@ export default function RentalAdminPrototype() {
               setToast={setToast}
               navigate={navigate}
               nowIso={nowIso}
+              focusCodeOrderId={focusedCodeOrderId}
+              onCodeOrderFocusConsumed={() => setFocusedCodeOrderId(null)}
+              onOpenAdminBot={(adminId: number) => {
+                setSelectedTgAdminId(adminId);
+                setViewMode("TELEGRAM_ADMIN");
+              }}
             />
           )}
           {activePage === "rentals" && (
@@ -500,12 +546,16 @@ function PanelHeader({ title, subtitle, action, onAction }: { title: string; sub
   return <header className="panel-header"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>{action && <button onClick={onAction}>{action}<span>›</span></button>}</header>;
 }
 
-function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }: any) {
+function ResourceManagementPage({ state, setState, setToast, navigate, nowIso, focusCodeOrderId = null, onCodeOrderFocusConsumed, onOpenAdminBot }: ResourceManagementPageProps) {
   const [tab, setTab] = useState<ResourceTab>("numbers");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const availableCount = state.numbers.filter((number: any) => number.status === "AVAILABLE").length;
   const enabledPackages = state.packages.filter((item: any) => item.enabled).length;
   const codeOrders = state.verificationCodeOrders as VerificationCodeOrder[];
+
+  useEffect(() => {
+    if (focusCodeOrderId !== null) setTab("codeOrders");
+  }, [focusCodeOrderId]);
 
   return (
     <>
@@ -537,7 +587,10 @@ function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }:
           setState={setState}
           setToast={setToast}
           nowIso={nowIso}
+          focusOrderId={focusCodeOrderId}
+          onFocusConsumed={onCodeOrderFocusConsumed}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenAdminBot={onOpenAdminBot}
         />
       ) : (
         <PackagesPage state={state} setState={setState} setToast={setToast} />
@@ -549,7 +602,7 @@ function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }:
           setToast={setToast}
           nowIso={nowIso}
           onClose={() => setSettingsOpen(false)}
-          onOpenAdminBot={() => setToast("管理员 Bot 原型正在打开")}
+          onOpenAdminBot={onOpenAdminBot}
         />
       )}
     </>
@@ -740,7 +793,7 @@ export function VerificationCodeOrdersPage({
       </div>
     </section>
     <section className="panel table-panel">
-      <div className="table-toolbar"><div><h2>收码订单列表</h2><p>人工领取并处理用户提交的收码请求 · 当前筛选 {orders.length} 条</p></div><div><button className="plain-button" onClick={onOpenSettings}>TG管理员设置</button><button className="primary-button" onClick={() => onOpenAdminBot?.(webAdmin?.id)}>管理员Bot原型</button></div></div>
+      <div className="table-toolbar"><div><h2>收码订单列表</h2><p>人工领取并处理用户提交的收码请求 · 当前筛选 {orders.length} 条</p></div><div><button className="plain-button" onClick={onOpenSettings}>TG管理员设置</button><button className="primary-button" disabled={!webAdmin} onClick={() => webAdmin && onOpenAdminBot?.(webAdmin.id)}>管理员Bot原型</button></div></div>
       <div className="table-wrap">
         <table className="code-order-table">
           <thead><tr><th>收码订单号</th><th>完整号码</th><th>用户名 / UID</th><th>租赁订单号</th><th>套餐 / 剩余次数</th><th>申请时间</th><th>剩余处理时间</th><th>状态</th><th>处理人</th><th className="sticky-action">操作</th></tr></thead>
