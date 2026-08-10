@@ -15,11 +15,22 @@ function findOrder(state, orderId) {
   return order;
 }
 
+function requireOperator(operator) {
+  if (typeof operator !== "string" || !operator.trim()) {
+    throw new Error("处理人不能为空");
+  }
+  return operator.trim();
+}
+
 function requireProcessOwner(order, operator) {
+  const normalizedOperator = requireOperator(operator);
   if (!ACTIVE_ORDER_STATUSES.has(order.status)) {
     throw new Error("收码订单已结束");
   }
-  if (order.status !== "PROCESSING" || order.handler !== operator) {
+  if (
+    order.status !== "PROCESSING" ||
+    requireOperator(order.handler) !== normalizedOperator
+  ) {
     throw new Error("其他管理员正在处理该订单");
   }
 }
@@ -110,19 +121,20 @@ export function claimVerificationCodeOrder(
   operator,
   nowIso,
 ) {
+  const normalizedOperator = requireOperator(operator);
   const business = expireVerificationCodeOrders(businessState, nowIso);
   const order = findOrder(business, orderId);
   if (!ACTIVE_ORDER_STATUSES.has(order.status)) {
     throw new Error("收码订单已结束");
   }
   if (order.status === "PROCESSING") {
-    if (order.handler !== operator) {
+    if (requireOperator(order.handler) !== normalizedOperator) {
       throw new Error("其他管理员正在处理该订单");
     }
     return business;
   }
   order.status = "PROCESSING";
-  order.handler = operator;
+  order.handler = normalizedOperator;
   order.processingAt = nowIso;
   return business;
 }

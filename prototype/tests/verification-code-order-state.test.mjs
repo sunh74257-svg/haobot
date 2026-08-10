@@ -134,6 +134,124 @@ test("only the claiming administrator can submit 5 or 6 digits", () => {
   );
 });
 
+test("claim rejects missing and blank operators", () => {
+  const state = createState();
+  const created = createVerificationCodeOrder(
+    state,
+    101,
+    "TG82075421",
+    now,
+  );
+
+  for (const operator of [null, undefined, "", "   "]) {
+    assert.throws(
+      () =>
+        claimVerificationCodeOrder(
+          created.business,
+          created.order.id,
+          operator,
+          now,
+        ),
+      /处理人不能为空/,
+    );
+  }
+  assert.equal(created.business.verificationCodeOrders[0].status, "PENDING");
+  assert.equal(created.business.verificationCodeOrders[0].handler, null);
+});
+
+test("completion and failure require valid operators and a non-empty handler", () => {
+  const state = createState();
+  const created = createVerificationCodeOrder(
+    state,
+    101,
+    "TG82075421",
+    now,
+  );
+  const claimed = claimVerificationCodeOrder(
+    created.business,
+    created.order.id,
+    "vast",
+    now,
+  );
+
+  for (const operator of [null, undefined, "", "   "]) {
+    assert.throws(
+      () =>
+        completeVerificationCodeOrder(
+          claimed,
+          created.order.id,
+          operator,
+          "68392",
+          now,
+        ),
+      /处理人不能为空/,
+    );
+    assert.throws(
+      () =>
+        failVerificationCodeOrder(
+          claimed,
+          created.order.id,
+          operator,
+          "无法识别",
+          now,
+        ),
+      /处理人不能为空/,
+    );
+  }
+  assert.equal(claimed.verificationCodeOrders[0].handler, "vast");
+
+  const missingHandler = structuredClone(claimed);
+  missingHandler.verificationCodeOrders[0].handler = "   ";
+  assert.throws(
+    () =>
+      completeVerificationCodeOrder(
+        missingHandler,
+        created.order.id,
+        "vast",
+        "68392",
+        now,
+      ),
+    /处理人不能为空/,
+  );
+  assert.throws(
+    () =>
+      failVerificationCodeOrder(
+        missingHandler,
+        created.order.id,
+        "vast",
+        "无法识别",
+        now,
+      ),
+    /处理人不能为空/,
+  );
+});
+
+test("claim and ownership checks use trimmed operators", () => {
+  const state = createState();
+  const created = createVerificationCodeOrder(
+    state,
+    101,
+    "TG82075421",
+    now,
+  );
+  const claimed = claimVerificationCodeOrder(
+    created.business,
+    created.order.id,
+    "  vast  ",
+    now,
+  );
+
+  assert.equal(claimed.verificationCodeOrders[0].handler, "vast");
+  const completed = completeVerificationCodeOrder(
+    claimed,
+    created.order.id,
+    " vast ",
+    "68392",
+    now,
+  );
+  assert.equal(completed.verificationCodeOrders[0].status, "COMPLETED");
+});
+
 test("completion consumes quota exactly once and stores one masked usage record", () => {
   const state = createState();
   const created = createVerificationCodeOrder(
