@@ -9,6 +9,7 @@ import {
   failVerificationCodeOrder,
   filterVerificationCodeOrders,
   maskVerificationCode,
+  releaseVerificationCodeOrder,
 } from "../app/verification-code-order-state.mjs";
 
 const now = "2026-08-10T01:02:03.456Z";
@@ -40,12 +41,14 @@ test("creates a five-minute request from the owned rental", () => {
     requestedAt: now,
     expiresAt: "2026-08-10T01:07:03.456Z",
     handler: null,
+    claimedBy: null,
     processingAt: null,
     completedAt: null,
     failedAt: null,
     verificationCode: null,
     maskedCode: null,
     failureReason: null,
+    timeline: [],
   });
   assert.equal(result.business.verificationCodeOrders.length, 1);
   assert.equal(state.verificationCodeOrders.length, 0);
@@ -544,4 +547,142 @@ test("masks valid 5 and 6 digit codes and rejects invalid values", () => {
   assert.throws(() => maskVerificationCode("1234"), /验证码必须为5至6位数字/);
   assert.throws(() => maskVerificationCode("12a45"), /验证码必须为5至6位数字/);
   assert.throws(() => maskVerificationCode(68392), /验证码必须为5至6位数字/);
+});
+
+test("the same stable administrator can claim on web and complete in TG Bot", () => {
+  const state = createState();
+  const created = createVerificationCodeOrder(state, 101, "TG82075421", now);
+  const claimed = claimVerificationCodeOrder(
+    created.business,
+    created.order.id,
+    1,
+    now,
+    "WEB_ADMIN",
+  );
+  const completedAt = new Date(Date.parse(now) + 1_000).toISOString();
+  const completed = completeVerificationCodeOrder(
+    claimed,
+    created.order.id,
+    1,
+    "729184",
+    completedAt,
+    "TG_ADMIN_BOT",
+  );
+  const order = completed.verificationCodeOrders[0];
+
+  assert.equal(order.status, "COMPLETED");
+  assert.equal(order.handler, "1");
+  assert.equal(order.claimedBy, "1");
+  assert.deepEqual(
+    order.timeline.map((event) => [event.event, event.adminId, event.source]),
+    [
+      ["CLAIMED", 1, "WEB_ADMIN"],
+      ["COMPLETED", 1, "TG_ADMIN_BOT"],
+    ],
+  );
+});
+
+test("the same stable administrator can claim in TG Bot and fail on web", () => {
+  const state = createState();
+  const created = createVerificationCodeOrder(state, 101, "TG82075421", now);
+  const claimed = claimVerificationCodeOrder(
+    created.business,
+    created.order.id,
+    2,
+    now,
+    "TG_ADMIN_BOT",
+  );
+  const failedAt = new Date(Date.parse(now) + 1_000).toISOString();
+  const failed = failVerificationCodeOrder(
+    claimed,
+    created.order.id,
+    2,
+    "Fragment 暂未返回验证码",
+    failedAt,
+    "WEB_ADMIN",
+  );
+
+  assert.deepEqual(
+    failed.verificationCodeOrders[0].timeline.map((event) => event.source),
+    ["TG_ADMIN_BOT", "WEB_ADMIN"],
+  );
+  assert.equal(failed.verificationCodeOrders[0].failureReason, "Fragment 暂未返回验证码");
+});
+
+test("only the stable owner can release a processing order without extending expiry", () => {
+  const state = createState();
+  const created = createVerificationCodeOrder(state, 101, "TG82075421", now);
+  const claimed = claimVerificationCodeOrder(
+    created.business,
+    created.order.id,
+    1,
+    now,
+    "WEB_ADMIN",
+  );
+  const releasedAt = new Date(Date.parse(now) + 1_000).toISOString();
+
+  assert.throws(
+    () => releaseVerificationCodeOrder(
+      claimed,
+      created.order.id,
+      2,
+      releasedAt,
+      "TG_ADMIN_BOT",
+    ),
+    /其他管理员/,
+  );
+
+  const released = releaseVerificationCodeOrder(
+    claimed,
+    created.order.id,
+    1,
+    releasedAt,
+    "TG_ADMIN_BOT",
+  );
+  const order = released.verificationCodeOrders[0];
+  assert.equal(order.status, "PENDING");
+  assert.equal(order.handler, null);
+  assert.equal(order.claimedBy, null);
+  assert.equal(order.processingAt, null);
+  assert.equal(order.expiresAt, "2026-08-10T01:07:03.456Z");
+  assert.deepEqual(order.timeline.at(-1), {
+    id: 2,
+    event: "RELEASED",
+    adminId: 1,
+    source: "TG_ADMIN_BOT",
+    reason: null,
+    createdAt: releasedAt,
+  });
+});
+
+test("terminal retries do not append timeline or consume quota twice", () => {
+  const state = createState();
+  const created = createVerificationCodeOrder(state, 101, "TG82075421", now);
+  const claimed = claimVerificationCodeOrder(created.business, created.order.id, 1, now);
+  const completedAt = new Date(Date.parse(now) + 1_000).toISOString();
+  const completed = completeVerificationCodeOrder(
+    claimed,
+    created.order.id,
+    1,
+    "729184",
+    completedAt,
+  );
+  const timelineLength = completed.verificationCodeOrders[0].timeline.length;
+  const usedCount = completed.rentals.find((rental) => rental.id === 101).usedUsageCount;
+
+  assert.throws(
+    () => completeVerificationCodeOrder(
+      completed,
+      created.order.id,
+      1,
+      "729184",
+      completedAt,
+    ),
+    /已结束/,
+  );
+  assert.equal(completed.verificationCodeOrders[0].timeline.length, timelineLength);
+  assert.equal(
+    completed.rentals.find((rental) => rental.id === 101).usedUsageCount,
+    usedCount,
+  );
 });

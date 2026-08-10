@@ -1,5 +1,6 @@
 const ACTIVE_ORDER_STATUSES = new Set(["PENDING", "PROCESSING"]);
 const ACTIVE_RENTAL_STATUSES = new Set(["ACTIVE", "QUOTA_USED"]);
+const ADMIN_SOURCES = new Set(["WEB_ADMIN", "TG_ADMIN_BOT"]);
 
 function compactUtc(value) {
   return new Date(value).toISOString().replace(/\D/g, "").slice(0, 14);
@@ -16,10 +17,33 @@ function findOrder(state, orderId) {
 }
 
 function requireOperator(operator) {
-  if (typeof operator !== "string" || !operator.trim()) {
+  const value = typeof operator === "number" ? String(operator) : operator;
+  if (typeof value !== "string" || !value.trim()) {
     throw new Error("处理人不能为空");
   }
-  return operator.trim();
+  return value.trim();
+}
+
+function requireSource(source) {
+  if (!ADMIN_SOURCES.has(source)) throw new Error("未知处理入口");
+  return source;
+}
+
+function timelineAdminId(operator) {
+  const normalized = requireOperator(operator);
+  return /^\d+$/.test(normalized) ? Number(normalized) : normalized;
+}
+
+function appendTimeline(order, event, operator, source, createdAt, reason = null) {
+  order.timeline ??= [];
+  order.timeline.push({
+    id: Math.max(0, ...order.timeline.map((row) => Number(row.id) || 0)) + 1,
+    event,
+    adminId: operator === null ? null : timelineAdminId(operator),
+    source,
+    reason,
+    createdAt,
+  });
 }
 
 function requireProcessOwner(order, operator) {
@@ -29,7 +53,8 @@ function requireProcessOwner(order, operator) {
   }
   if (
     order.status !== "PROCESSING" ||
-    requireOperator(order.handler) !== normalizedOperator
+    requireOperator(order.handler) !== normalizedOperator ||
+    requireOperator(order.claimedBy ?? order.handler) !== normalizedOperator
   ) {
     throw new Error("其他管理员正在处理该订单");
   }
@@ -67,6 +92,13 @@ export function expireVerificationCodeOrders(businessState, nowIso) {
       Date.parse(order.expiresAt) <= now
     ) {
       order.status = "EXPIRED";
+      appendTimeline(
+        order,
+        "EXPIRED",
+        order.claimedBy ?? order.handler,
+        "SYSTEM",
+        nowIso,
+      );
     }
   }
   return business;
@@ -104,12 +136,14 @@ export function createVerificationCodeOrder(
     requestedAt: nowIso,
     expiresAt: new Date(Date.parse(nowIso) + 300_000).toISOString(),
     handler: null,
+    claimedBy: null,
     processingAt: null,
     completedAt: null,
     failedAt: null,
     verificationCode: null,
     maskedCode: null,
     failureReason: null,
+    timeline: [],
   };
   business.verificationCodeOrders.push(order);
   return { business, order };
@@ -120,8 +154,10 @@ export function claimVerificationCodeOrder(
   orderId,
   operator,
   nowIso,
+  source = "WEB_ADMIN",
 ) {
   const normalizedOperator = requireOperator(operator);
+  const normalizedSource = requireSource(source);
   const business = expireVerificationCodeOrders(businessState, nowIso);
   const order = findOrder(business, orderId);
   if (!ACTIVE_ORDER_STATUSES.has(order.status)) {
@@ -135,7 +171,15 @@ export function claimVerificationCodeOrder(
   }
   order.status = "PROCESSING";
   order.handler = normalizedOperator;
+  order.claimedBy = normalizedOperator;
   order.processingAt = nowIso;
+  appendTimeline(
+    order,
+    "CLAIMED",
+    normalizedOperator,
+    normalizedSource,
+    nowIso,
+  );
   return business;
 }
 
@@ -145,10 +189,12 @@ export function completeVerificationCodeOrder(
   operator,
   code,
   nowIso,
+  source = "WEB_ADMIN",
 ) {
   const business = expireVerificationCodeOrders(businessState, nowIso);
   const order = findOrder(business, orderId);
   requireProcessOwner(order, operator);
+  const normalizedSource = requireSource(source);
   const maskedCode = maskVerificationCode(code);
   const rental = requireUsableRental(
     business,
@@ -160,6 +206,13 @@ export function completeVerificationCodeOrder(
   order.completedAt = nowIso;
   order.verificationCode = code;
   order.maskedCode = maskedCode;
+  appendTimeline(
+    order,
+    "COMPLETED",
+    operator,
+    normalizedSource,
+    nowIso,
+  );
 
   rental.usedUsageCount += 1;
   if (
@@ -194,16 +247,51 @@ export function failVerificationCodeOrder(
   operator,
   reason,
   nowIso,
+  source = "WEB_ADMIN",
 ) {
   const business = expireVerificationCodeOrders(businessState, nowIso);
   const order = findOrder(business, orderId);
   requireProcessOwner(order, operator);
+  const normalizedSource = requireSource(source);
   const failureReason = (reason ?? "").trim();
   if (!failureReason) throw new Error("请填写失败原因");
 
   order.status = "FAILED";
   order.failedAt = nowIso;
   order.failureReason = failureReason;
+  appendTimeline(
+    order,
+    "FAILED",
+    operator,
+    normalizedSource,
+    nowIso,
+    failureReason,
+  );
+  return business;
+}
+
+export function releaseVerificationCodeOrder(
+  businessState,
+  orderId,
+  operator,
+  nowIso,
+  source = "WEB_ADMIN",
+) {
+  const business = expireVerificationCodeOrders(businessState, nowIso);
+  const order = findOrder(business, orderId);
+  requireProcessOwner(order, operator);
+  const normalizedSource = requireSource(source);
+  appendTimeline(
+    order,
+    "RELEASED",
+    operator,
+    normalizedSource,
+    nowIso,
+  );
+  order.status = "PENDING";
+  order.handler = null;
+  order.claimedBy = null;
+  order.processingAt = null;
   return business;
 }
 
