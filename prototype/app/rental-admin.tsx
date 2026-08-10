@@ -52,10 +52,16 @@ import {
   serializePrototype,
   TELEGRAM_STORAGE_KEY,
 } from "./telegram-client-state.mjs";
+import {
+  claimVerificationCodeOrder,
+  completeVerificationCodeOrder,
+  failVerificationCodeOrder,
+  filterVerificationCodeOrders,
+} from "./verification-code-order-state.mjs";
 import UserAdminPage from "./user-admin";
 
 type PageKey = "overview" | "resources" | "rentals" | "users";
-type ResourceTab = "numbers" | "packages";
+type ResourceTab = "numbers" | "codeOrders" | "packages";
 type BusinessState = ReturnType<typeof createPrototypeState>;
 type RentalsPageProps = {
   state: BusinessState;
@@ -453,6 +459,12 @@ function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }:
           <b>{state.numbers.length}</b>
           <small>{availableCount} 个可租</small>
         </button>
+        <button className={tab === "codeOrders" ? "active" : ""} onClick={() => setTab("codeOrders")}>
+          <Clock3 size={17} />
+          <span>收码订单</span>
+          <b>{state.verificationCodeOrders.length}</b>
+          <small>{state.verificationCodeOrders.filter((order: any) => ["PENDING", "PROCESSING"].includes(order.status)).length} 个待处理</small>
+        </button>
         <button className={tab === "packages" ? "active" : ""} onClick={() => setTab("packages")}>
           <Settings2 size={17} />
           <span>套餐配置</span>
@@ -462,6 +474,8 @@ function ResourceManagementPage({ state, setState, setToast, navigate, nowIso }:
       </section>
       {tab === "numbers" ? (
         <NumbersPage state={state} setState={setState} setToast={setToast} navigate={navigate} nowIso={nowIso} />
+      ) : tab === "codeOrders" ? (
+        <VerificationCodeOrdersPage state={state} setState={setState} setToast={setToast} nowIso={nowIso} />
       ) : (
         <PackagesPage state={state} setState={setState} setToast={setToast} />
       )}
@@ -555,6 +569,165 @@ function ImportDialog({ onClose, existing, nowIso, onImport }: any) {
   const nextId = Math.max(0, ...existing.map((item: any) => item.id)) + 1;
   const result = buildImportedNumbers(content, existing, nextId, nowIso);
   return <Modal title="批量导入号码" subtitle="每行输入一个完整号码，系统将自动校验" onClose={onClose}><label className="textarea-label"><span>号码内容</span><textarea aria-label="号码内容" rows={8} value={content} onChange={(e) => { setContent(e.target.value); setChecked(false); }} /></label>{checked && <><div className="import-result"><div><strong>{result.created.length}</strong><span>可导入</span></div><div className="warning"><strong>{result.duplicates.length}</strong><span>重复</span></div><div className="danger"><strong>{result.invalid.length}</strong><span>格式错误</span></div></div>{(result.duplicates.length > 0 || result.invalid.length > 0) && <p className="import-hint">重复和格式错误的号码将自动跳过，只导入校验成功的号码。</p>}</>}<div className="modal-footer"><button className="plain-button" onClick={onClose}>取消</button><button className="primary-button" disabled={checked && result.created.length === 0} onClick={() => checked ? onImport(result.created) : setChecked(true)}>{checked ? "确认导入" : "开始校验"}</button></div></Modal>;
+}
+
+const verificationCodeOrderStatusLabel: Record<string, string> = {
+  PENDING: "待处理",
+  PROCESSING: "处理中",
+  COMPLETED: "已完成",
+  EXPIRED: "已超时",
+  FAILED: "处理失败",
+};
+
+function VerificationCodeOrderStatus({ order }: any) {
+  return <span className={`status-pill status-${order.status.toLowerCase()}`}><i />{verificationCodeOrderStatusLabel[order.status] ?? order.status}</span>;
+}
+
+function getRentalUsageLabel(rental: any) {
+  if (!rental) return "—";
+  if (rental.packageMode === "UNLIMITED") return "不限次数";
+  return `剩余 ${Math.max(0, rental.totalUsageCount - rental.usedUsageCount)} 次`;
+}
+
+export function VerificationCodeOrdersPage({ state, setState, setToast, nowIso }: any) {
+  const [keyword, setKeyword] = useState("");
+  const [status, setStatus] = useState("");
+  const [applied, setApplied] = useState({ keyword: "", status: "" });
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const orders = filterVerificationCodeOrders(state.verificationCodeOrders, state.numbers, applied);
+  const selected = state.verificationCodeOrders.find((order: any) => order.id === selectedId) ?? null;
+  const today = nowIso.slice(0, 10);
+  const metrics = [
+    ["待处理", state.verificationCodeOrders.filter((order: any) => order.status === "PENDING").length],
+    ["处理中", state.verificationCodeOrders.filter((order: any) => order.status === "PROCESSING").length],
+    ["今日完成", state.verificationCodeOrders.filter((order: any) => order.status === "COMPLETED" && order.completedAt?.slice(0, 10) === today).length],
+    ["已超时", state.verificationCodeOrders.filter((order: any) => order.status === "EXPIRED").length],
+  ];
+
+  const processOrder = (order: any) => {
+    if (order.status === "PROCESSING" && order.handler === "vast") {
+      setSelectedId(order.id);
+      return;
+    }
+    if (order.status !== "PENDING") return;
+    try {
+      const next = claimVerificationCodeOrder(state, order.id, "vast", nowIso);
+      setState(next);
+      setSelectedId(order.id);
+      setToast("收码订单已领取");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "收码订单处理失败");
+    }
+  };
+
+  return <>
+    <section className="code-order-metrics">
+      {metrics.map(([label, value]) => <article className="user-metric-card" key={label}><div><span>{label}</span><strong>{value}<small> 单</small></strong></div></article>)}
+    </section>
+    <section className="panel filter-panel">
+      <div className="code-order-filter">
+        <div className="input-with-icon"><Search size={15} /><input aria-label="收码订单搜索" value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder="搜索订单号、号码、用户名或 UID" /></div>
+        <select aria-label="收码订单状态" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">全部状态</option>{Object.entries(verificationCodeOrderStatusLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+        <button className="primary-button" onClick={() => setApplied({ keyword, status })}><Search size={15} />查询</button>
+        <button className="plain-button" onClick={() => { setKeyword(""); setStatus(""); setApplied({ keyword: "", status: "" }); }}>重置</button>
+      </div>
+    </section>
+    <section className="panel table-panel">
+      <div className="table-toolbar"><div><h2>收码订单列表</h2><p>人工领取并处理用户提交的收码请求 · 当前筛选 {orders.length} 条</p></div></div>
+      <div className="table-wrap">
+        <table className="code-order-table">
+          <thead><tr><th>收码订单号</th><th>完整号码</th><th>用户名 / UID</th><th>租赁订单号</th><th>套餐 / 剩余次数</th><th>申请时间</th><th>剩余处理时间</th><th>状态</th><th>处理人</th><th className="sticky-action">操作</th></tr></thead>
+          <tbody>{orders.map((order: any) => {
+            const number = state.numbers.find((item: any) => item.id === order.numberId);
+            const rental = state.rentals.find((item: any) => item.id === order.rentalId);
+            const active = ["PENDING", "PROCESSING"].includes(order.status);
+            const canProcess = order.status === "PENDING" || (order.status === "PROCESSING" && order.handler === "vast");
+            return <tr key={order.id}>
+              <td><span className="business-no">{order.requestNo}</span></td>
+              <td className="phone-cell">{number?.phoneNumber ?? "号码已删除"}</td>
+              <td><span className="date-stack">{order.userName}<small>{order.userId}</small></span></td>
+              <td><span className="business-no">{rental?.rentalNo || rental?.orderNo || "—"}</span></td>
+              <td><span className="date-stack">{rental?.packageNameSnapshot ?? "—"}<small>{getRentalUsageLabel(rental)}</small></span></td>
+              <td>{dateTime(order.requestedAt)}</td>
+              <td>{active ? <b className="code-order-countdown">{formatCountdown(getRemainingSeconds(order.expiresAt, nowIso))}</b> : "—"}</td>
+              <td><span className="date-stack"><VerificationCodeOrderStatus order={order} />{order.status === "COMPLETED" && order.maskedCode ? <small>验证码 {order.maskedCode}</small> : null}</span></td>
+              <td><EmptyValue>{order.handler}</EmptyValue></td>
+              <td className="sticky-action"><div className="code-order-actions"><button className="link-button" onClick={() => setSelectedId(order.id)}>查看详情</button><button className="link-button" disabled={!canProcess} onClick={() => processOrder(order)}>处理</button></div></td>
+            </tr>;
+          })}</tbody>
+        </table>
+        {orders.length === 0 && <div className="table-empty">没有符合当前条件的收码订单</div>}
+      </div>
+    </section>
+    {selected && <VerificationCodeOrderDrawer
+      order={selected}
+      state={state}
+      setState={setState}
+      setToast={setToast}
+      nowIso={nowIso}
+      onClose={() => setSelectedId(null)}
+      onProcess={() => processOrder(selected)}
+    />}
+  </>;
+}
+
+function VerificationCodeOrderDrawer({ order, state, setState, setToast, nowIso, onClose, onProcess }: any) {
+  const [code, setCode] = useState("");
+  const [failureReason, setFailureReason] = useState("");
+  const number = state.numbers.find((item: any) => item.id === order.numberId);
+  const rental = state.rentals.find((item: any) => item.id === order.rentalId);
+  const items: [string, any][] = [
+    ["收码订单号", order.requestNo],
+    ["状态", verificationCodeOrderStatusLabel[order.status]],
+    ["完整号码", number?.phoneNumber ?? "号码已删除"],
+    ["用户名 / UID", `${order.userName} / ${order.userId}`],
+    ["租赁订单号", rental?.rentalNo || rental?.orderNo || "—"],
+    ["套餐名称", rental?.packageNameSnapshot ?? "—"],
+    ["剩余次数", getRentalUsageLabel(rental)],
+    ["申请时间", dateTime(order.requestedAt)],
+    ["过期时间", dateTime(order.expiresAt)],
+    ["处理人", order.handler || "—"],
+  ];
+  if (order.status === "PROCESSING") items.push(["领取时间", dateTime(order.processingAt)]);
+  if (order.status === "COMPLETED") items.push(["完成时间", dateTime(order.completedAt)], ["验证码", order.maskedCode || "—"]);
+  if (order.status === "FAILED") items.push(["失败时间", dateTime(order.failedAt)], ["失败原因", order.failureReason]);
+  if (order.status === "EXPIRED") items.push(["超时时间", dateTime(order.expiresAt)]);
+  const timeline = [
+    ["用户申请收码", order.requestedAt],
+    ...(order.processingAt ? [[`${order.handler} 已领取处理`, order.processingAt]] : []),
+    ...(order.status === "COMPLETED" ? [["验证码已提交", order.completedAt]] : []),
+    ...(order.status === "FAILED" ? [[`处理失败：${order.failureReason}`, order.failedAt]] : []),
+    ...(order.status === "EXPIRED" ? [["订单已超时", order.expiresAt]] : []),
+  ];
+
+  const complete = () => {
+    try {
+      setState(completeVerificationCodeOrder(state, order.id, "vast", code, nowIso));
+      setToast("验证码已提交");
+      onClose();
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "验证码提交失败");
+    }
+  };
+  const fail = () => {
+    try {
+      setState(failVerificationCodeOrder(state, order.id, "vast", failureReason, nowIso));
+      setToast("收码订单已标记为处理失败");
+      onClose();
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "收码订单处理失败");
+    }
+  };
+  const ownedProcessing = order.status === "PROCESSING" && order.handler === "vast";
+
+  return <div className="overlay"><aside className="drawer code-order-detail">
+    <header><div><span className="eyebrow">收码订单详情</span><h2>{number?.phoneNumber ?? "号码已删除"}</h2><p>{order.requestNo}</p></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
+    <div className="drawer-status"><VerificationCodeOrderStatus order={order} /><span>{order.userName} · {rental?.packageNameSnapshot}</span></div>
+    <div className="drawer-body"><InfoGrid items={items} /><div className="timeline">{timeline.map(([label, time]) => <div className="done" key={label}><i /><span><strong>{label}</strong><small>{dateTime(time)}</small></span></div>)}</div></div>
+    <footer className="drawer-footer">
+      {order.status === "PENDING" ? <button className="primary-button" onClick={onProcess}>处理</button> : ownedProcessing ? <div className="code-order-process-form"><label><span>验证码</span><input aria-label="验证码" inputMode="numeric" value={code} onChange={(event) => setCode(event.target.value)} placeholder="输入5至6位数字" /></label><button className="primary-button" onClick={complete}>提交验证码</button><label><span>失败原因 <b>*</b></span><input aria-label="失败原因" required value={failureReason} onChange={(event) => setFailureReason(event.target.value)} placeholder="填写失败原因" /></label><button className="plain-button danger-outline" onClick={fail}>处理失败</button></div> : <button className="primary-button" disabled>处理</button>}
+    </footer>
+  </aside></div>;
 }
 
 function PackagesPage({ state, setState, setToast }: any) {

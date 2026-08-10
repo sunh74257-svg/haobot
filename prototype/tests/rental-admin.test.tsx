@@ -3,7 +3,7 @@ import test from "node:test";
 import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 
-import RentalAdminPrototype, { RentalsPage } from "../app/rental-admin";
+import RentalAdminPrototype, * as RentalAdminModule from "../app/rental-admin";
 import { createPrototypeState } from "../app/prototype-state.mjs";
 import {
   createTelegramClientState,
@@ -14,6 +14,8 @@ import { chargeUserBalance } from "../app/user-account-state.mjs";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
+
+const { RentalsPage } = RentalAdminModule;
 
 function textContent(node: TestRenderer.ReactTestInstance): string {
   return node.children.map((child) =>
@@ -34,6 +36,53 @@ async function clickButton(
   label: string,
 ) {
   await act(async () => findButtonByText(root, label).props.onClick());
+}
+
+async function clickButtonContaining(
+  root: TestRenderer.ReactTestInstance,
+  label: string,
+) {
+  const button = root.findAllByType("button").find(
+    (item) => textContent(item).includes(label),
+  );
+  assert.ok(button, `missing button containing: ${label}`);
+  await act(async () => button.props.onClick());
+}
+
+function findOrderRow(
+  root: TestRenderer.ReactTestInstance,
+  requestNo: string,
+) {
+  const row = root.findAllByType("tr").find(
+    (item) => textContent(item).includes(requestNo),
+  );
+  assert.ok(row, `missing verification code order row: ${requestNo}`);
+  return row;
+}
+
+async function clickOrderAction(
+  root: TestRenderer.ReactTestInstance,
+  requestNo: string,
+  label: string,
+) {
+  const row = findOrderRow(root, requestNo);
+  const button = row.findAllByType("button").find(
+    (item) => textContent(item) === label,
+  );
+  assert.ok(button, `missing ${label} action for ${requestNo}`);
+  await act(async () => button.props.onClick());
+}
+
+async function changeField(
+  root: TestRenderer.ReactTestInstance,
+  ariaLabel: string,
+  value: string,
+) {
+  const field = root.findAll(
+    (item) => item.props["aria-label"] === ariaLabel,
+  )[0];
+  assert.ok(field, `missing field: ${ariaLabel}`);
+  await act(async () => field.props.onChange({ target: { value } }));
 }
 
 function createUserAdminFundFixture() {
@@ -215,6 +264,182 @@ test("rental fund reference navigates the parent and opens the exact rental draw
   } finally {
     await harness.unmountAndRestoreWindow();
   }
+});
+
+test("resource management exposes the complete verification code order queue safely", async () => {
+  const state = createPrototypeState();
+  const lockedOrder = state.verificationCodeOrders.find((order) => order.id === 202);
+  assert.ok(lockedOrder);
+  lockedOrder.handler = "alice";
+  const harness = await renderRentalAdminWithPersistedState(state);
+  try {
+    await clickButton(harness.renderer.root, "号码资源管理");
+    await clickButtonContaining(harness.renderer.root, "收码订单");
+
+    const rendered = textContent(harness.renderer.root);
+    for (const label of ["待处理", "处理中", "已完成", "已超时", "处理失败"]) {
+      assert.match(rendered, new RegExp(label));
+    }
+    for (const column of [
+      "收码订单号",
+      "完整号码",
+      "用户名 / UID",
+      "租赁订单号",
+      "套餐 / 剩余次数",
+      "申请时间",
+      "剩余处理时间",
+      "状态",
+      "处理人",
+      "操作",
+    ]) {
+      assert.match(rendered, new RegExp(column));
+    }
+    assert.match(rendered, /GYCODE20260720042700203/);
+    assert.match(rendered, /78•••1/);
+    assert.doesNotMatch(rendered, /783921/);
+
+    for (const order of state.verificationCodeOrders) {
+      const row = findOrderRow(harness.renderer.root, order.requestNo);
+      const labels = row.findAllByType("button").map(textContent);
+      assert.deepEqual(labels, ["查看详情", "处理"]);
+      const processButton = row.findAllByType("button").find(
+        (button) => textContent(button) === "处理",
+      );
+      assert.equal(
+        processButton?.props.disabled ?? false,
+        order.status === "PROCESSING" ||
+          ["COMPLETED", "EXPIRED", "FAILED"].includes(order.status),
+      );
+    }
+  } finally {
+    await harness.unmountAndRestoreWindow();
+  }
+});
+
+test("vast claims and completes a verification code order exactly once", async () => {
+  const VerificationCodeOrdersPage = (
+    RentalAdminModule as typeof RentalAdminModule & {
+      VerificationCodeOrdersPage?: React.ComponentType<any>;
+    }
+  ).VerificationCodeOrdersPage;
+  assert.equal(typeof VerificationCodeOrdersPage, "function");
+
+  const initialState = createPrototypeState();
+  const pending = initialState.verificationCodeOrders.find(
+    (order) => order.status === "PENDING",
+  );
+  assert.ok(pending);
+  const initialRental = initialState.rentals.find(
+    (rental) => rental.id === pending.rentalId,
+  );
+  assert.ok(initialRental);
+  const startingUsageCount = initialRental.usedUsageCount;
+  let latestState = initialState;
+  const toasts: string[] = [];
+
+  function Harness() {
+    const [state, setState] = React.useState(initialState);
+    latestState = state;
+    return <VerificationCodeOrdersPage
+      state={state}
+      setState={setState}
+      setToast={(message: string) => toasts.push(message)}
+      nowIso={initialState.now}
+    />;
+  }
+
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<Harness />);
+  });
+  await clickOrderAction(renderer.root, pending.requestNo, "处理");
+  const claimed = latestState.verificationCodeOrders.find(
+    (order) => order.id === pending.id,
+  );
+  assert.ok(claimed);
+  assert.equal(
+    claimed.status,
+    "PROCESSING",
+  );
+  assert.equal(claimed.handler, "vast");
+
+  await changeField(renderer.root, "验证码", "12a34");
+  await clickButton(renderer.root, "提交验证码");
+  const stillProcessing = latestState.verificationCodeOrders.find(
+    (order) => order.id === pending.id,
+  );
+  assert.ok(stillProcessing);
+  assert.equal(stillProcessing.status, "PROCESSING");
+  assert.match(toasts.at(-1) ?? "", /验证码必须为5至6位数字/);
+
+  await changeField(renderer.root, "验证码", "654321");
+  await clickButton(renderer.root, "提交验证码");
+  const completed = latestState.verificationCodeOrders.find(
+    (order) => order.id === pending.id,
+  );
+  const rental = latestState.rentals.find(
+    (item) => item.id === pending.rentalId,
+  );
+  assert.ok(completed);
+  assert.ok(rental);
+  assert.equal(completed.status, "COMPLETED");
+  assert.equal(completed.maskedCode, "65•••1");
+  assert.equal(rental.usedUsageCount, startingUsageCount + 1);
+  assert.equal(
+    rental.usageRecords.filter((record) => record.codeOrderId === pending.id).length,
+    1,
+  );
+  assert.doesNotMatch(textContent(renderer.root), /654321/);
+});
+
+test("verification code failure requires a reason and uses the domain transition", async () => {
+  const VerificationCodeOrdersPage = (
+    RentalAdminModule as typeof RentalAdminModule & {
+      VerificationCodeOrdersPage?: React.ComponentType<any>;
+    }
+  ).VerificationCodeOrdersPage;
+  assert.equal(typeof VerificationCodeOrdersPage, "function");
+
+  const initialState = createPrototypeState();
+  const processing = initialState.verificationCodeOrders.find(
+    (order) => order.status === "PROCESSING" && order.handler === "vast",
+  );
+  assert.ok(processing);
+  let latestState = initialState;
+  const toasts: string[] = [];
+
+  function Harness() {
+    const [state, setState] = React.useState(initialState);
+    latestState = state;
+    return <VerificationCodeOrdersPage
+      state={state}
+      setState={setState}
+      setToast={(message: string) => toasts.push(message)}
+      nowIso={initialState.now}
+    />;
+  }
+
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<Harness />);
+  });
+  await clickOrderAction(renderer.root, processing.requestNo, "查看详情");
+  await clickButton(renderer.root, "处理失败");
+  const stillProcessing = latestState.verificationCodeOrders.find(
+    (order) => order.id === processing.id,
+  );
+  assert.ok(stillProcessing);
+  assert.equal(stillProcessing.status, "PROCESSING");
+  assert.match(toasts.at(-1) ?? "", /请填写失败原因/);
+
+  await changeField(renderer.root, "失败原因", "上游通道无响应");
+  await clickButton(renderer.root, "处理失败");
+  const failed = latestState.verificationCodeOrders.find(
+    (order) => order.id === processing.id,
+  );
+  assert.ok(failed);
+  assert.equal(failed.status, "FAILED");
+  assert.equal(failed.failureReason, "上游通道无响应");
 });
 
 test("StrictMode rental focus opens an exact rentalNo and consumes the token once", async () => {

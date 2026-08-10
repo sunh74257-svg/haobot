@@ -53,15 +53,22 @@ test("keeps the prototype scope limited to rental workflows", async () => {
   assert.doesNotMatch(html, /<span>套餐管理<\/span>/);
 });
 
-test("resource management exposes number and package tabs", async () => {
+test("resource management exposes number, verification code order, and package tabs", async () => {
   const source = await readFile(
     new URL("../app/rental-admin.tsx", import.meta.url),
     "utf8",
   );
 
   assert.match(source, /<span>号码池<\/span>/);
+  assert.match(source, /<span>收码订单<\/span>/);
   assert.match(source, /<span>套餐配置<\/span>/);
-  assert.match(source, /type ResourceTab = "numbers" \| "packages"/);
+  assert.match(source, /type ResourceTab = "numbers" \| "codeOrders" \| "packages"/);
+  assert.ok(
+    source.indexOf("<span>号码池</span>") <
+      source.indexOf("<span>收码订单</span>") &&
+      source.indexOf("<span>收码订单</span>") <
+        source.indexOf("<span>套餐配置</span>"),
+  );
 });
 
 test("prototype UI wires timed synchronization and controlled pagination", async () => {

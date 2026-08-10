@@ -175,6 +175,23 @@ input:focus, select:focus, textarea:focus { border-color: #73aaf1; box-shadow: 0
 .table-empty { padding: 42px 20px; color: #929ca7; text-align: center; border-bottom: 1px solid #edf0f3; font-size: 12px; }
 .action-extra label small { display: block; margin-top: 6px; color: #d88821; font-size: 10px; }
 
+/* Verification code order queue */
+.code-order-metrics { display: grid; grid-template-columns: repeat(4, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.code-order-metrics .user-metric-card { min-height: 78px; padding: 14px 16px; }
+.code-order-filter { display: grid; grid-template-columns: minmax(320px, 1fr) 180px auto auto; gap: 10px; align-items: center; }
+.code-order-filter input, .code-order-filter select { width: 100%; }
+.code-order-table { min-width: 1680px; }
+.code-order-countdown { color: #d4821d; font-variant-numeric: tabular-nums; }
+.code-order-actions { min-width: 126px; display: flex; align-items: center; gap: 14px; }
+.code-order-actions .link-button:disabled { color: #b1bac4; cursor: not-allowed; }
+.code-order-detail { width: min(780px, 70vw); }
+.code-order-detail .drawer-body { padding-bottom: 10px; }
+.code-order-detail .drawer-footer { display: block; }
+.code-order-process-form { width: 100%; display: grid; grid-template-columns: minmax(150px, 1fr) auto minmax(190px, 1.2fr) auto; align-items: end; gap: 9px; }
+.code-order-process-form label > span { display: block; margin-bottom: 6px; color: #697581; font-size: 11px; }
+.code-order-process-form label > span b { color: var(--danger); }
+.code-order-process-form input { width: 100%; }
+
 /* Backend user center */
 .user-metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(190px, 1fr)); gap: 14px; margin-bottom: 16px; }
 .user-metric-card { min-height: 96px; padding: 18px; border: 1px solid var(--border); border-radius: 7px; background: #fff; display: flex; align-items: center; gap: 14px; box-shadow: 0 2px 8px rgb(37 51 67 / 4%); }
@@ -286,6 +303,11 @@ input:focus, select:focus, textarea:focus { border-color: #73aaf1; box-shadow: 0
   .global-fund-ledger-filter { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 1450px) { .user-metrics-grid { grid-template-columns: repeat(2, 1fr); } }
+
+@media (max-width: 1200px) {
+  .code-order-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .code-order-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* Decimal recharge integration */
 .user-center-tabs { min-height: 54px; padding-inline: 8px; overflow-x: auto; grid-template-columns: repeat(4, minmax(0, 1fr)); }
