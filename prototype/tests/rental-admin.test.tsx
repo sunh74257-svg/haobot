@@ -420,6 +420,97 @@ test("batch import applies the configured package defaults", async () => {
   );
 });
 
+test("package management changes only future-number auto matching", async () => {
+  const PackagesPage = RentalAdminModule.PackagesPage;
+  assert.equal(typeof PackagesPage, "function");
+  const initialState = createPrototypeState();
+  let latestState = initialState;
+  const originalRelationships = initialState.packages.map(
+    ({ id, numberIds, excludedNumberIds }) => ({
+      id,
+      numberIds: [...numberIds],
+      excludedNumberIds: [...excludedNumberIds],
+    }),
+  );
+
+  function Harness() {
+    const [state, setState] = React.useState(initialState);
+    latestState = state;
+    return <PackagesPage
+      state={state}
+      setState={setState}
+      setToast={() => {}}
+    />;
+  }
+
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<Harness />);
+  });
+  const autoSwitch = renderer.root.findByProps({
+    "aria-label": "新增号码默认匹配：30天无限次",
+  });
+  assert.equal(autoSwitch.props["aria-pressed"], false);
+  assert.equal(autoSwitch.props.disabled, false);
+  await act(async () => autoSwitch.props.onClick());
+
+  assert.equal(
+    latestState.packages.find((item) => item.id === 2)
+      ?.autoMatchNewNumbers,
+    true,
+  );
+  assert.deepEqual(
+    latestState.packages.map(({ id, numberIds, excludedNumberIds }) => ({
+      id,
+      numberIds: [...numberIds],
+      excludedNumberIds: [...excludedNumberIds],
+    })),
+    originalRelationships,
+  );
+
+  const packageRow = renderer.root.findAllByType("tr").find(
+    (row) => textContent(row).includes("30天无限次"),
+  );
+  assert.ok(packageRow);
+  const disableSwitch = packageRow.findByProps({ "aria-label": "停用套餐" });
+  await act(async () => disableSwitch.props.onClick());
+  const disabledAutoSwitch = renderer.root.findByProps({
+    "aria-label": "新增号码默认匹配：30天无限次",
+  });
+  assert.equal(disabledAutoSwitch.props.disabled, true);
+  assert.equal(
+    latestState.packages.find((item) => item.id === 2)
+      ?.autoMatchNewNumbers,
+    true,
+  );
+});
+
+test("new package form defaults future-number auto matching off", async () => {
+  const PackagesPage = RentalAdminModule.PackagesPage;
+  const initialState = createPrototypeState();
+
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <PackagesPage
+        state={initialState}
+        setState={() => {}}
+        setToast={() => {}}
+      />,
+    );
+  });
+  await clickButton(renderer.root, "新增套餐");
+
+  const autoSwitch = renderer.root.findByProps({
+    "aria-label": "新增号码默认匹配",
+  });
+  assert.equal(autoSwitch.props["aria-pressed"], false);
+  assert.match(
+    textContent(renderer.root),
+    /只影响后续新增号码，不修改已有号码/,
+  );
+});
+
 test("resource management exposes the complete verification code order queue safely", async () => {
   const state = createPrototypeState();
   const lockedOrder = state.verificationCodeOrders.find((order) => order.id === 202);
