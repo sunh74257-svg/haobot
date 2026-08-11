@@ -27,12 +27,13 @@ import {
 } from "./tg-admin-notification-state.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
-export const TELEGRAM_STATE_VERSION = 8;
+export const TELEGRAM_STATE_VERSION = 9;
 const VERSION_THREE = 3;
 const VERSION_FOUR = 4;
 const VERSION_FIVE = 5;
 const VERSION_SIX = 6;
 const VERSION_SEVEN = 7;
+const VERSION_EIGHT = 8;
 const DEFAULT_REQUIRED_CONFIRMATIONS = 12;
 const FUND_CATEGORY_VALUES = new Set(Object.values(FUND_CATEGORIES));
 const REFERENCE_TYPE_VALUES = new Set(Object.values(REFERENCE_TYPES));
@@ -193,6 +194,8 @@ function isPackageRow(row) {
     hasCentPrecision(row.basePrice) &&
     hasCentPrecision(row.unlimitedExtraFee) &&
     typeof row.enabled === "boolean" &&
+    (row.autoMatchNewNumbers === undefined ||
+      typeof row.autoMatchNewNumbers === "boolean") &&
     Array.isArray(row.numberIds) &&
     row.numberIds.every(isId) &&
     (row.excludedNumberIds === undefined ||
@@ -1012,11 +1015,18 @@ function isValidVersionSevenBusinessState(business) {
     hasValidVerificationCodeCollections(business);
 }
 
-function isValidBusinessState(business) {
+function isValidVersionEightBusinessState(business) {
   return isValidVersionSixBusinessState(business) &&
     everyRow(business.verificationCodeOrders, isVerificationCodeOrderRow) &&
     hasValidVerificationCodeCollections(business) &&
     hasValidTgAdminCollections(business);
+}
+
+function isValidBusinessState(business) {
+  return isValidVersionEightBusinessState(business) &&
+    business.packages.every(
+      (packageItem) => typeof packageItem.autoMatchNewNumbers === "boolean",
+    );
 }
 
 function normalizeLegacyRechargeFromAddresses(business) {
@@ -1313,7 +1323,7 @@ function migrateVersionSevenToEight(parsed) {
     throw new Error("invalid version 7 state");
   }
   const migrated = structuredClone(parsed);
-  migrated.version = TELEGRAM_STATE_VERSION;
+  migrated.version = VERSION_EIGHT;
   migrated.business.tgAdminAccounts = structuredClone(tgAdminAccountFixtures);
   migrated.business.tgAdminNotifications = [];
   const adminByOperator = new Map(
@@ -1379,9 +1389,31 @@ function migrateVersionSevenToEight(parsed) {
     ).business;
   }
   migrated.business = business;
-  if (!isValidBusinessState(migrated.business) ||
+  if (!isValidVersionEightBusinessState(migrated.business) ||
     !isValidClientState(migrated.client, migrated.business)) {
     throw new Error("invalid migrated version 8 state");
+  }
+  return migrated;
+}
+
+function migrateVersionEightToNine(parsed) {
+  if (
+    !isRecord(parsed) ||
+    parsed.version !== VERSION_EIGHT ||
+    !isValidVersionEightBusinessState(parsed.business) ||
+    !isValidClientState(parsed.client, parsed.business)
+  ) {
+    throw new Error("invalid version 8 state");
+  }
+  const migrated = structuredClone(parsed);
+  migrated.version = TELEGRAM_STATE_VERSION;
+  migrated.business.packages = migrated.business.packages.map((item) => ({
+    ...item,
+    autoMatchNewNumbers: item.scopeType === "ALL",
+  }));
+  if (!isValidBusinessState(migrated.business) ||
+    !isValidClientState(migrated.client, migrated.business)) {
+    throw new Error("invalid migrated version 9 state");
   }
   return migrated;
 }
@@ -1408,6 +1440,9 @@ export function loadPersistedPrototype(
     }
     if (parsed.version === VERSION_SEVEN) {
       parsed = migrateVersionSevenToEight(parsed);
+    }
+    if (parsed.version === VERSION_EIGHT) {
+      parsed = migrateVersionEightToNine(parsed);
     }
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||
@@ -1445,6 +1480,13 @@ export function getApplicablePackages(packages, numberId) {
           : item.numberIds.includes(numberId)),
     )
     .sort((a, b) => a.sort - b.sort || a.id - b.id);
+}
+
+export function getAutoMatchPackageIds(packages) {
+  return [...packages]
+    .filter((item) => item.enabled && item.autoMatchNewNumbers)
+    .sort((a, b) => a.sort - b.sort || a.id - b.id)
+    .map((item) => item.id);
 }
 
 export function getNumberPackageSelection(packages, numberId) {

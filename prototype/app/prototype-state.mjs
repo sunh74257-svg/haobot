@@ -334,6 +334,7 @@ export function createPrototypeState() {
     packages: packageFixtures.map((item) => ({
       ...item,
       scopeType: item.id === 2 || item.id === 5 ? "SELECTED" : "ALL",
+      autoMatchNewNumbers: item.id !== 2 && item.id !== 5,
       excludedNumberIds: [],
       numberIds:
         item.id === 2 ? [1, 3, 7, 16] :
