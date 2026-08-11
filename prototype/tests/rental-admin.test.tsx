@@ -305,6 +305,8 @@ test("new number uses package pricing and saves customized package eligibility",
 
   const dialogText = textContent(renderer.root);
   assert.match(dialogText, /自动匹配/);
+  assert.match(dialogText, /自动包含所有已开启自动匹配的套餐/);
+  assert.match(dialogText, /后续新增号码会继续按套餐配置自动匹配/);
   assert.match(dialogText, /自定义套餐/);
   assert.match(dialogText, /价格统一在套餐配置中维护/);
   assert.doesNotMatch(dialogText, /30天价格|60天价格|90天价格/);
