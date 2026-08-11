@@ -341,6 +341,85 @@ test("new number uses package pricing and saves customized package eligibility",
   assert.doesNotMatch(textContent(createdRow), /65.*130.*195/);
 });
 
+test("new number auto mode uses configured package defaults", async () => {
+  const NumbersPage = RentalAdminModule.NumbersPage;
+  const initialState = createPrototypeState();
+  initialState.packages.forEach((item) => {
+    item.autoMatchNewNumbers = item.id === 2;
+  });
+
+  function Harness() {
+    const [state, setState] = React.useState(initialState);
+    return <NumbersPage
+      state={state}
+      setState={setState}
+      setToast={() => {}}
+      navigate={() => {}}
+      nowIso={state.now}
+    />;
+  }
+
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<Harness />);
+  });
+  await clickButton(renderer.root, "新增号码");
+
+  assert.equal(
+    renderer.root.findByProps({
+      "aria-label": "选择套餐：30天无限次",
+    }).props.checked,
+    true,
+  );
+  assert.equal(
+    renderer.root.findByProps({
+      "aria-label": "选择套餐：30天限次（2次）",
+    }).props.checked,
+    false,
+  );
+});
+
+test("batch import applies the configured package defaults", async () => {
+  const NumbersPage = RentalAdminModule.NumbersPage;
+  const initialState = createPrototypeState();
+  initialState.packages.forEach((item) => {
+    item.autoMatchNewNumbers = item.id === 2 || item.id === 5;
+  });
+  let latestState = initialState;
+
+  function Harness() {
+    const [state, setState] = React.useState(initialState);
+    latestState = state;
+    return <NumbersPage
+      state={state}
+      setState={setState}
+      setToast={() => {}}
+      navigate={() => {}}
+      nowIso={state.now}
+    />;
+  }
+
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<Harness />);
+  });
+  await clickButton(renderer.root, "批量导入");
+  await changeField(renderer.root, "号码内容", "+888 0112 2233");
+  await clickButton(renderer.root, "开始校验");
+  await clickButton(renderer.root, "确认导入");
+
+  const created = latestState.numbers.find(
+    (item) => item.phoneNumber === "+888 0112 2233",
+  );
+  assert.ok(created);
+  assert.deepEqual(
+    getApplicablePackages(latestState.packages, created.id).map(
+      (item) => item.id,
+    ),
+    [2, 5],
+  );
+});
+
 test("resource management exposes the complete verification code order queue safely", async () => {
   const state = createPrototypeState();
   const lockedOrder = state.verificationCodeOrders.find((order) => order.id === 202);

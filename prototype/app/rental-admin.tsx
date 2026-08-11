@@ -52,6 +52,7 @@ import {
   applyNumberPackageSelection,
   createTelegramClientState,
   getApplicablePackages,
+  getAutoMatchPackageIds,
   getNumberPackageSelection,
   loadPersistedPrototype,
   serializePrototype,
@@ -673,7 +674,7 @@ export function NumbersPage({ state, setState, setToast, navigate, nowIso }: any
       <Pagination total={rows.length} page={paginated.page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(size: number) => { setPageSize(size); setPage(1); }} />
     </section>
     {dialog === "number" && <NumberDialog selected={selected} numbers={state.numbers} packages={state.packages} onClose={() => setDialog(null)} onSave={(form: any) => { setState((current: any) => { const numberId = selected?.id ?? Math.max(0, ...current.numbers.map((n: any) => n.id)) + 1; const { selectedPackageIds, ...number } = form; const numbers = selected ? current.numbers.map((item: any) => item.id === selected.id ? { ...item, ...number } : item) : [...current.numbers, { ...number, id: numberId, status: "AVAILABLE", currentUser: null, rentalId: null, startedAt: null, endsAt: null, rentalCount: 0, revenue: 0, createdAt: nowIso }]; return { ...current, numbers, packages: applyNumberPackageSelection(current.packages, numberId, selectedPackageIds) }; }); setDialog(null); setToast(selected ? "号码信息与适用套餐已更新" : "号码已添加并匹配套餐"); }} />}
-    {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} existing={state.numbers} nowIso={nowIso} onImport={(created: any[]) => { setState((current: any) => ({ ...current, numbers: [...current.numbers, ...created] })); setDialog(null); setToast(`已导入 ${created.length} 个号码`); }} />}
+    {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} existing={state.numbers} nowIso={nowIso} onImport={(created: any[]) => { setState((current: any) => { const autoPackageIds = getAutoMatchPackageIds(current.packages); const packages = created.reduce((currentPackages: any[], number: any) => applyNumberPackageSelection(currentPackages, number.id, autoPackageIds), current.packages); return { ...current, numbers: [...current.numbers, ...created], packages }; }); setDialog(null); setToast(`已导入 ${created.length} 个号码并自动匹配套餐`); }} />}
     {dialog === "release" && <ConfirmDialog title="强制释放号码" description={`释放 ${selected?.phoneNumber} 后，当前租赁将立即终止。`} reason={reason} setReason={setReason} onClose={() => setDialog(null)} onConfirm={() => { if (!reason.trim()) return; setState((current: any) => applyRentalAction(current, selected.rentalId, { type: "FORCE_RELEASE", reason })); setDialog(null); setToast("号码已强制释放"); navigate("resources"); }} />}
   </>;
 }
@@ -688,9 +689,7 @@ function NumberDialog({ selected, numbers, packages, onClose, onSave }: any) {
   const enabledPackages = [...packages]
     .filter((item: BusinessPackage) => item.enabled)
     .sort((a: BusinessPackage, b: BusinessPackage) => a.sort - b.sort || a.id - b.id);
-  const autoPackageIds = enabledPackages
-    .filter((item: BusinessPackage) => item.scopeType === "ALL")
-    .map((item: BusinessPackage) => item.id);
+  const autoPackageIds = getAutoMatchPackageIds(packages);
   const initialPackageIds = selected
     ? getNumberPackageSelection(packages, selected.id)
     : autoPackageIds;
