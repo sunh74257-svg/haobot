@@ -49,7 +49,10 @@ import {
 import TelegramClientPrototype from "./telegram-client";
 import TgAdminBotPrototype from "./tg-admin-bot";
 import {
+  applyNumberPackageSelection,
   createTelegramClientState,
+  getApplicablePackages,
+  getNumberPackageSelection,
   loadPersistedPrototype,
   serializePrototype,
   TELEGRAM_STORAGE_KEY,
@@ -73,6 +76,7 @@ import UserAdminPage from "./user-admin";
 type PageKey = "overview" | "resources" | "rentals" | "users";
 type ResourceTab = "numbers" | "codeOrders" | "packages";
 type BusinessState = ReturnType<typeof createPrototypeState>;
+type BusinessPackage = BusinessState["packages"][number];
 type VerificationCodeOrder = {
   id: number;
   requestNo: string;
@@ -167,7 +171,7 @@ const statusLabel: Record<string, string> = {
 
 const pageDescription: Record<PageKey, string> = {
   overview: "实时掌握号码库存、租赁状态与待处理业务",
-  resources: "统一维护号码优先级、租期价格与适用套餐",
+  resources: "统一维护号码优先级、适用套餐与收码订单",
   rentals: "统一处理订单支付、租期和使用次数",
   users: "统一管理用户资料、账户余额与冻结状态",
 };
@@ -629,7 +633,7 @@ function NumberRowActions({ number, onEdit, onToggle, onViewOrder, onForceReleas
   );
 }
 
-function NumbersPage({ state, setState, setToast, navigate, nowIso }: any) {
+export function NumbersPage({ state, setState, setToast, navigate, nowIso }: any) {
   const [keyword, setKeyword] = useState("");
   const [status, setStatus] = useState("");
   const [category, setCategory] = useState("");
@@ -657,34 +661,177 @@ function NumbersPage({ state, setState, setToast, navigate, nowIso }: any) {
       </div>
     </section>
     <section className="panel table-panel">
-      <div className="table-toolbar"><div><h2>号码列表</h2><p>共 {rows.length} 个号码，价格单位 U</p></div><div><button className="plain-button" onClick={() => setDialog("import")}><Import size={15} />批量导入</button><button className="primary-button" onClick={() => { setSelected(null); setDialog("number"); }}><Plus size={15} />新增号码</button></div></div>
+      <div className="table-toolbar"><div><h2>号码列表</h2><p>共 {rows.length} 个号码，售价由套餐配置统一管理</p></div><div><button className="plain-button" onClick={() => setDialog("import")}><Import size={15} />批量导入</button><button className="primary-button" onClick={() => { setSelected(null); setDialog("number"); }}><Plus size={15} />新增号码</button></div></div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>优先级</th><th>完整号码</th><th>分类</th><th>状态</th><th>30天 / 60天 / 90天</th><th>当前用户</th><th>租赁时间</th><th>剩余</th><th>出租 / 收益</th><th className="sticky-action number-action-column">操作</th></tr></thead>
+          <thead><tr><th>优先级</th><th>完整号码</th><th>分类</th><th>状态</th><th>适用套餐</th><th>当前用户</th><th>租赁时间</th><th>剩余</th><th>出租 / 收益</th><th className="sticky-action number-action-column">操作</th></tr></thead>
           <tbody>
-            {paginated.rows.map((n: any) => <tr key={n.id}><td><span className="priority-chip">{n.priority}</span></td><td className="phone-cell">{n.phoneNumber}</td><td><span className={`category-tag ${n.category === "NO_FOUR" ? "clean" : ""}`}>{n.category === "NO_FOUR" ? "无4" : "有4"}</span></td><td><StatusPill status={n.status} /></td><td className="price-stack"><span>{n.prices[30]}</span><i>/</i><span>{n.prices[60]}</span><i>/</i><span>{n.prices[90]} U</span></td><td><EmptyValue>{n.currentUser}</EmptyValue></td><td><span className="date-stack">{dateTime(n.startedAt)}<small>{dateTime(n.endsAt)}</small></span></td><td>{n.endsAt ? <b className={getDaysLeft(n.endsAt, nowIso) <= 3 ? "danger-text" : ""}>{getDaysLeft(n.endsAt, nowIso)}天</b> : "—"}</td><td><span className="date-stack">{n.rentalCount} 次<small>{money(n.revenue)}</small></span></td><td className="sticky-action number-action-column"><NumberRowActions number={n} onEdit={() => { setSelected(n); setDialog("number"); }} onToggle={() => updateStatus(n, n.status === "DISABLED" ? "AVAILABLE" : "DISABLED")} onViewOrder={() => navigate("rentals")} onForceRelease={() => { setSelected(n); setReason(""); setDialog("release"); }} /></td></tr>)}
+            {paginated.rows.map((n: any) => { const applicablePackages = getApplicablePackages(state.packages, n.id); return <tr key={n.id}><td><span className="priority-chip">{n.priority}</span></td><td className="phone-cell">{n.phoneNumber}</td><td><span className={`category-tag ${n.category === "NO_FOUR" ? "clean" : ""}`}>{n.category === "NO_FOUR" ? "无4" : "有4"}</span></td><td><StatusPill status={n.status} /></td><td><span className="package-cell"><strong>{applicablePackages.length} 个套餐</strong><small>{applicablePackages.slice(0, 2).map((item: BusinessPackage) => item.name).join("、") || "暂不可售"}</small></span></td><td><EmptyValue>{n.currentUser}</EmptyValue></td><td><span className="date-stack">{dateTime(n.startedAt)}<small>{dateTime(n.endsAt)}</small></span></td><td>{n.endsAt ? <b className={getDaysLeft(n.endsAt, nowIso) <= 3 ? "danger-text" : ""}>{getDaysLeft(n.endsAt, nowIso)}天</b> : "—"}</td><td><span className="date-stack">{n.rentalCount} 次<small>{money(n.revenue)}</small></span></td><td className="sticky-action number-action-column"><NumberRowActions number={n} onEdit={() => { setSelected(n); setDialog("number"); }} onToggle={() => updateStatus(n, n.status === "DISABLED" ? "AVAILABLE" : "DISABLED")} onViewOrder={() => navigate("rentals")} onForceRelease={() => { setSelected(n); setReason(""); setDialog("release"); }} /></td></tr>; })}
           </tbody>
         </table>
       </div>
       <Pagination total={rows.length} page={paginated.page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(size: number) => { setPageSize(size); setPage(1); }} />
     </section>
-    {dialog === "number" && <NumberDialog selected={selected} numbers={state.numbers} onClose={() => setDialog(null)} onSave={(number: any) => { setState((current: any) => selected ? ({ ...current, numbers: current.numbers.map((item: any) => item.id === selected.id ? { ...item, ...number } : item) }) : ({ ...current, numbers: [...current.numbers, { ...number, id: Math.max(...current.numbers.map((n: any) => n.id)) + 1, status: "AVAILABLE", currentUser: null, rentalId: null, startedAt: null, endsAt: null, rentalCount: 0, revenue: 0, createdAt: nowIso }] })); setDialog(null); setToast(selected ? "号码信息已更新" : "号码已添加到号码池"); }} />}
+    {dialog === "number" && <NumberDialog selected={selected} numbers={state.numbers} packages={state.packages} onClose={() => setDialog(null)} onSave={(form: any) => { setState((current: any) => { const numberId = selected?.id ?? Math.max(0, ...current.numbers.map((n: any) => n.id)) + 1; const { selectedPackageIds, ...number } = form; const numbers = selected ? current.numbers.map((item: any) => item.id === selected.id ? { ...item, ...number } : item) : [...current.numbers, { ...number, id: numberId, status: "AVAILABLE", currentUser: null, rentalId: null, startedAt: null, endsAt: null, rentalCount: 0, revenue: 0, createdAt: nowIso }]; return { ...current, numbers, packages: applyNumberPackageSelection(current.packages, numberId, selectedPackageIds) }; }); setDialog(null); setToast(selected ? "号码信息与适用套餐已更新" : "号码已添加并匹配套餐"); }} />}
     {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} existing={state.numbers} nowIso={nowIso} onImport={(created: any[]) => { setState((current: any) => ({ ...current, numbers: [...current.numbers, ...created] })); setDialog(null); setToast(`已导入 ${created.length} 个号码`); }} />}
     {dialog === "release" && <ConfirmDialog title="强制释放号码" description={`释放 ${selected?.phoneNumber} 后，当前租赁将立即终止。`} reason={reason} setReason={setReason} onClose={() => setDialog(null)} onConfirm={() => { if (!reason.trim()) return; setState((current: any) => applyRentalAction(current, selected.rentalId, { type: "FORCE_RELEASE", reason })); setDialog(null); setToast("号码已强制释放"); navigate("resources"); }} />}
   </>;
 }
 
-function NumberDialog({ selected, numbers, onClose, onSave }: any) {
+function hasSamePackageIds(left: number[], right: number[]) {
+  return left.length === right.length && left.every((id) => right.includes(id));
+}
+
+function NumberDialog({ selected, numbers, packages, onClose, onSave }: any) {
   const [phoneNumber, setPhoneNumber] = useState(selected?.phoneNumber || "+888 ");
   const [priority, setPriority] = useState(selected?.priority ?? 100);
-  const [p30, setP30] = useState(selected?.prices?.[30] || 65);
-  const [p60, setP60] = useState(selected?.prices?.[60] || 130);
-  const [p90, setP90] = useState(selected?.prices?.[90] || 195);
+  const enabledPackages = [...packages]
+    .filter((item: BusinessPackage) => item.enabled)
+    .sort((a: BusinessPackage, b: BusinessPackage) => a.sort - b.sort || a.id - b.id);
+  const autoPackageIds = enabledPackages
+    .filter((item: BusinessPackage) => item.scopeType === "ALL")
+    .map((item: BusinessPackage) => item.id);
+  const initialPackageIds = selected
+    ? getNumberPackageSelection(packages, selected.id)
+    : autoPackageIds;
+  const [packageMode, setPackageMode] = useState<"AUTO" | "CUSTOM">(
+    hasSamePackageIds(initialPackageIds, autoPackageIds) ? "AUTO" : "CUSTOM",
+  );
+  const [selectedPackageIds, setSelectedPackageIds] = useState<number[]>(initialPackageIds);
   const identityLocked = ["RENTED", "LOCKED"].includes(selected?.status);
-  const draft = { phoneNumber, priority, prices: { 30: p30, 60: p60, 90: p90 } };
+  const draft = { phoneNumber, priority };
   const validation = validateNumberDraft(draft, numbers, selected?.id ?? null);
   const category = deriveNumberCategory(phoneNumber);
-  return <Modal title={selected ? "编辑号码" : "新增号码"} subtitle="维护号码优先级、分类和租期价格" onClose={onClose}><div className="form-grid"><label className="span-2"><span>完整号码</span><input value={phoneNumber} disabled={identityLocked} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="+888 0576 3924" /><small className={validation.errors.phoneNumber ? "danger-text" : "valid-text"}>{validation.errors.phoneNumber || (identityLocked ? "租赁或锁定中的号码不可修改" : "号码格式正确")}</small></label><label><span>号码分类</span><div className="readonly-field"><span className={`category-tag ${category === "NO_FOUR" ? "clean" : ""}`}>{category === "NO_FOUR" ? "无4号码" : "有4号码"}</span></div><small>根据号码自动识别</small></label><label><span>优先级</span><input type="number" min={1} step={1} value={priority} onChange={(e) => setPriority(Number(e.target.value))} /><small className={validation.errors.priority ? "danger-text" : ""}>{validation.errors.priority || "数字越小，列表排序越靠前"}</small></label><label><span>30天价格</span><input type="number" min={0} value={p30} onChange={(e) => setP30(Number(e.target.value))} /></label><label><span>60天价格</span><input type="number" min={0} value={p60} onChange={(e) => setP60(Number(e.target.value))} /></label><label><span>90天价格</span><input type="number" min={0} value={p90} onChange={(e) => setP90(Number(e.target.value))} />{validation.errors.prices && <small className="danger-text">{validation.errors.prices}</small>}</label></div><ModalFooter onClose={onClose} disabled={!validation.valid} onConfirm={() => onSave({ phoneNumber, countryCode: "+888", category, priority, prices: { 30: p30, 60: p60, 90: p90 } })} label={selected ? "保存修改" : "确认新增"} /></Modal>;
+  const selectMode = (mode: "AUTO" | "CUSTOM") => {
+    setPackageMode(mode);
+    if (mode === "AUTO") setSelectedPackageIds(autoPackageIds);
+  };
+  const togglePackage = (packageId: number, checked: boolean) => {
+    setSelectedPackageIds((current) => toggleFilteredSelection(current, [packageId], checked));
+  };
+  const packageSelectionValid = selectedPackageIds.length > 0;
+  return (
+    <Modal
+      wide
+      title={selected ? "编辑号码" : "新增号码"}
+      subtitle="号码属性与适用套餐一次完成，价格由套餐统一维护"
+      onClose={onClose}
+    >
+      <div className="form-grid">
+        <label className="span-2">
+          <span>完整号码</span>
+          <input
+            aria-label="完整号码"
+            value={phoneNumber}
+            disabled={identityLocked}
+            onChange={(event) => setPhoneNumber(event.target.value)}
+            placeholder="+888 0576 3924"
+          />
+          <small className={validation.errors.phoneNumber ? "danger-text" : "valid-text"}>
+            {validation.errors.phoneNumber || (identityLocked ? "租赁或锁定中的号码不可修改" : "号码格式正确")}
+          </small>
+        </label>
+        <label>
+          <span>号码分类</span>
+          <div className="readonly-field">
+            <span className={`category-tag ${category === "NO_FOUR" ? "clean" : ""}`}>
+              {category === "NO_FOUR" ? "无4号码" : "有4号码"}
+            </span>
+          </div>
+          <small>根据号码自动识别</small>
+        </label>
+        <label>
+          <span>优先级</span>
+          <input
+            aria-label="优先级"
+            type="number"
+            min={1}
+            step={1}
+            value={priority}
+            onChange={(event) => setPriority(Number(event.target.value))}
+          />
+          <small className={validation.errors.priority ? "danger-text" : ""}>
+            {validation.errors.priority || "数字越小，列表排序越靠前"}
+          </small>
+        </label>
+      </div>
+      <div className="scope-section number-package-section">
+        <div className="section-label">
+          <strong>适用套餐</strong>
+          <span>价格统一在套餐配置中维护</span>
+        </div>
+        <div className="scope-options">
+          <button
+            type="button"
+            aria-pressed={packageMode === "AUTO"}
+            className={packageMode === "AUTO" ? "active" : ""}
+            onClick={() => selectMode("AUTO")}
+          >
+            <span className="radio-dot" />
+            <strong>自动匹配</strong>
+            <small>自动包含所有“全部号码”套餐</small>
+          </button>
+          <button
+            type="button"
+            aria-pressed={packageMode === "CUSTOM"}
+            className={packageMode === "CUSTOM" ? "active" : ""}
+            onClick={() => selectMode("CUSTOM")}
+          >
+            <span className="radio-dot" />
+            <strong>自定义套餐</strong>
+            <small>在本页面补充或取消套餐</small>
+          </button>
+        </div>
+        <div className="number-package-check-list">
+          {enabledPackages.map((packageItem: BusinessPackage) => {
+            const finalPrice = packageItem.basePrice + (packageItem.mode === "UNLIMITED"
+              ? packageItem.unlimitedExtraFee * (packageItem.durationDays / 30)
+              : 0);
+            return (
+              <label key={packageItem.id} className={packageMode === "AUTO" ? "disabled" : ""}>
+                <input
+                  aria-label={`选择套餐：${packageItem.name}`}
+                  type="checkbox"
+                  disabled={packageMode === "AUTO"}
+                  checked={selectedPackageIds.includes(packageItem.id)}
+                  onChange={(event) => togglePackage(packageItem.id, event.target.checked)}
+                />
+                <span>
+                  <strong>{packageItem.name}</strong>
+                  <small>{packageItem.durationDays}天 · {packageItem.mode === "LIMITED" ? `${packageItem.includedUsageCount}次` : "无限次"}</small>
+                </span>
+                <b>{money(finalPrice)}</b>
+              </label>
+            );
+          })}
+          {enabledPackages.length === 0 && (
+            <div className="selector-empty">当前没有已启用套餐，请先前往套餐配置新增或启用套餐</div>
+          )}
+        </div>
+        <div className={`package-selection-summary ${packageSelectionValid ? "" : "invalid"}`}>
+          <span>已选择 <b>{selectedPackageIds.length}</b> 个套餐</span>
+          <small>
+            {packageSelectionValid
+              ? (packageMode === "AUTO" ? "后续“全部号码”套餐将自动适用" : "该号码使用自定义套餐范围")
+              : "请至少选择一个套餐"}
+          </small>
+        </div>
+      </div>
+      <ModalFooter
+        onClose={onClose}
+        disabled={!validation.valid || !packageSelectionValid}
+        onConfirm={() => onSave({
+          phoneNumber,
+          countryCode: "+888",
+          category,
+          priority,
+          prices: selected?.prices ?? { 30: 0, 60: 0, 90: 0 },
+          selectedPackageIds,
+        })}
+        label={selected ? "保存修改" : "确认新增"}
+      />
+    </Modal>
+  );
 }
 
 function ImportDialog({ onClose, existing, nowIso, onImport }: any) {
@@ -1088,7 +1235,7 @@ function PackageDialog({ selected, numbers, nextSort, onClose, onSave }: any) {
   const filteredIds = filteredNumbers.map((number: any) => number.id);
   const allFilteredSelected = filteredIds.length > 0 && filteredIds.every((id: number) => selectedIds.includes(id));
   const valid = Boolean(name.trim()) && Number.isInteger(sort) && sort >= 1 && basePrice >= 0 && (mode === "LIMITED" ? count > 0 : fee >= 0) && (scopeType === "ALL" || selectedIds.length > 0);
-  return <Modal wide title={selected?.id ? "编辑套餐" : "新增套餐"} subtitle="配置价格与套餐适用的号码范围" onClose={onClose}><div className="form-grid"><label className="span-2"><span>套餐名称</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：30天限次（2次）" /></label><label><span>套餐排序</span><input type="number" min={1} step={1} value={sort} onChange={(e) => setSort(Number(e.target.value))} /><small>数字越小，套餐展示越靠前</small></label><label><span>租赁周期</span><select value={durationDays} onChange={(e) => setDuration(Number(e.target.value))}><option value={30}>30 天</option><option value={60}>60 天</option><option value={90}>90 天</option></select></label><label><span>套餐类型</span><select value={mode} onChange={(e) => setMode(e.target.value)}><option value="LIMITED">限次套餐</option><option value="UNLIMITED">无限次套餐</option></select></label>{mode === "LIMITED" ? <label><span>包含次数</span><input type="number" min={1} value={count} onChange={(e) => setCount(Number(e.target.value))} /></label> : <label><span>每30天附加费</span><input type="number" min={0} value={fee} onChange={(e) => setFee(Number(e.target.value))} /></label>}<label><span>基础价格</span><input type="number" min={0} value={basePrice} onChange={(e) => setBasePrice(Number(e.target.value))} /></label></div><div className="scope-section"><div className="section-label"><strong>适用号码</strong><span>选择全部号码时，无4和有4号码会一起包含</span></div><div className="scope-options"><button aria-pressed={scopeType === "ALL"} className={scopeType === "ALL" ? "active" : ""} onClick={() => setScopeType("ALL")}><span className="radio-dot" /><strong>全部号码</strong><small>自动适用于当前及后续新增号码</small></button><button aria-pressed={scopeType === "SELECTED"} className={scopeType === "SELECTED" ? "active" : ""} onClick={() => setScopeType("SELECTED")}><span className="radio-dot" /><strong>指定号码</strong><small>按分类筛选后勾选具体号码</small></button></div>{scopeType === "SELECTED" && <div className="number-selector"><div className="number-selector-toolbar"><select aria-label="筛选号码分类" value={numberCategory} onChange={(e) => setNumberCategory(e.target.value)}><option value="ALL">全部分类</option><option value="NO_FOUR">无4号码</option><option value="HAS_FOUR">有4号码</option></select><select aria-label="筛选号码状态" value={numberStatus} onChange={(e) => setNumberStatus(e.target.value)}><option value="CONFIGURABLE">可配置号码</option><option value="ALL">全部状态</option></select><div className="input-with-icon"><Search size={14} /><input value={numberKeyword} onChange={(e) => setNumberKeyword(e.target.value)} placeholder="搜索完整号码" /></div><span className="selection-summary">已选择 <b>{selectedIds.length}</b> 个</span></div><label className="select-filtered"><input type="checkbox" checked={allFilteredSelected} onChange={(e) => setSelectedIds(toggleFilteredSelection(selectedIds, filteredIds, e.target.checked))} /><span>全选当前筛选结果（{filteredNumbers.length} 个）</span></label><div className="number-check-list">{filteredNumbers.map((number: any) => <label key={number.id}><input type="checkbox" checked={selectedIds.includes(number.id)} onChange={(e) => setSelectedIds(toggleFilteredSelection(selectedIds, [number.id], e.target.checked))} /><span className="phone-cell">{number.phoneNumber}</span><span className={`category-tag ${number.category === "NO_FOUR" ? "clean" : ""}`}>{number.category === "NO_FOUR" ? "无4" : "有4"}</span><StatusPill status={number.status} /><small>优先级 {number.priority}</small></label>)}{filteredNumbers.length === 0 && <div className="selector-empty">没有匹配的号码</div>}</div>{selectedIds.length === 0 && <small className="danger-text selector-validation">指定号码模式下，请至少勾选一个号码</small>}</div>}</div><div className="price-preview"><span>最终售价</span><strong>{money(finalPrice)}</strong><small>基础价格 {money(basePrice)} {mode === "UNLIMITED" ? `+ 附加费 ${money(fee)} × ${durationDays / 30}个月` : ""}</small></div><ModalFooter onClose={onClose} disabled={!valid} onConfirm={() => onSave({ name, sort, category: "ALL", scopeType, numberIds: scopeType === "ALL" ? [] : selectedIds, durationDays, mode, includedUsageCount: mode === "LIMITED" ? count : null, basePrice, unlimitedExtraFee: mode === "UNLIMITED" ? fee : 0 })} label="保存套餐" /></Modal>;
+  return <Modal wide title={selected?.id ? "编辑套餐" : "新增套餐"} subtitle="配置价格与套餐适用的号码范围" onClose={onClose}><div className="form-grid"><label className="span-2"><span>套餐名称</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：30天限次（2次）" /></label><label><span>套餐排序</span><input type="number" min={1} step={1} value={sort} onChange={(e) => setSort(Number(e.target.value))} /><small>数字越小，套餐展示越靠前</small></label><label><span>租赁周期</span><select value={durationDays} onChange={(e) => setDuration(Number(e.target.value))}><option value={30}>30 天</option><option value={60}>60 天</option><option value={90}>90 天</option></select></label><label><span>套餐类型</span><select value={mode} onChange={(e) => setMode(e.target.value)}><option value="LIMITED">限次套餐</option><option value="UNLIMITED">无限次套餐</option></select></label>{mode === "LIMITED" ? <label><span>包含次数</span><input type="number" min={1} value={count} onChange={(e) => setCount(Number(e.target.value))} /></label> : <label><span>每30天附加费</span><input type="number" min={0} value={fee} onChange={(e) => setFee(Number(e.target.value))} /></label>}<label><span>基础价格</span><input type="number" min={0} value={basePrice} onChange={(e) => setBasePrice(Number(e.target.value))} /></label></div><div className="scope-section"><div className="section-label"><strong>适用号码</strong><span>选择全部号码时，无4和有4号码会一起包含</span></div><div className="scope-options"><button aria-pressed={scopeType === "ALL"} className={scopeType === "ALL" ? "active" : ""} onClick={() => setScopeType("ALL")}><span className="radio-dot" /><strong>全部号码</strong><small>自动适用于当前及后续新增号码</small></button><button aria-pressed={scopeType === "SELECTED"} className={scopeType === "SELECTED" ? "active" : ""} onClick={() => setScopeType("SELECTED")}><span className="radio-dot" /><strong>指定号码</strong><small>按分类筛选后勾选具体号码</small></button></div>{scopeType === "SELECTED" && <div className="number-selector"><div className="number-selector-toolbar"><select aria-label="筛选号码分类" value={numberCategory} onChange={(e) => setNumberCategory(e.target.value)}><option value="ALL">全部分类</option><option value="NO_FOUR">无4号码</option><option value="HAS_FOUR">有4号码</option></select><select aria-label="筛选号码状态" value={numberStatus} onChange={(e) => setNumberStatus(e.target.value)}><option value="CONFIGURABLE">可配置号码</option><option value="ALL">全部状态</option></select><div className="input-with-icon"><Search size={14} /><input value={numberKeyword} onChange={(e) => setNumberKeyword(e.target.value)} placeholder="搜索完整号码" /></div><span className="selection-summary">已选择 <b>{selectedIds.length}</b> 个</span></div><label className="select-filtered"><input type="checkbox" checked={allFilteredSelected} onChange={(e) => setSelectedIds(toggleFilteredSelection(selectedIds, filteredIds, e.target.checked))} /><span>全选当前筛选结果（{filteredNumbers.length} 个）</span></label><div className="number-check-list">{filteredNumbers.map((number: any) => <label key={number.id}><input type="checkbox" checked={selectedIds.includes(number.id)} onChange={(e) => setSelectedIds(toggleFilteredSelection(selectedIds, [number.id], e.target.checked))} /><span className="phone-cell">{number.phoneNumber}</span><span className={`category-tag ${number.category === "NO_FOUR" ? "clean" : ""}`}>{number.category === "NO_FOUR" ? "无4" : "有4"}</span><StatusPill status={number.status} /><small>优先级 {number.priority}</small></label>)}{filteredNumbers.length === 0 && <div className="selector-empty">没有匹配的号码</div>}</div>{selectedIds.length === 0 && <small className="danger-text selector-validation">指定号码模式下，请至少勾选一个号码</small>}</div>}</div><div className="price-preview"><span>最终售价</span><strong>{money(finalPrice)}</strong><small>基础价格 {money(basePrice)} {mode === "UNLIMITED" ? `+ 附加费 ${money(fee)} × ${durationDays / 30}个月` : ""}</small></div><ModalFooter onClose={onClose} disabled={!valid} onConfirm={() => onSave({ name, sort, category: "ALL", scopeType, numberIds: scopeType === "ALL" ? [] : selectedIds, excludedNumberIds: scopeType === "ALL" && selected?.scopeType === "ALL" ? selected.excludedNumberIds ?? [] : [], durationDays, mode, includedUsageCount: mode === "LIMITED" ? count : null, basePrice, unlimitedExtraFee: mode === "UNLIMITED" ? fee : 0 })} label="保存套餐" /></Modal>;
 }
 
 function PackageNumberDetailDialog({ packageItem, numbers, onClose }: any) {

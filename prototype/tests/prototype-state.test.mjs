@@ -330,7 +330,7 @@ test("number category is derived from the complete phone number", () => {
   assert.equal(stateTools.deriveNumberCategory("+888 0576 3924"), "HAS_FOUR");
 });
 
-test("number validation rejects duplicates and invalid numeric values", () => {
+test("number validation rejects duplicates and invalid priority without validating prices", () => {
   const state = createPrototypeState();
   const validation = stateTools.validateNumberDraft(
     {
@@ -344,7 +344,7 @@ test("number validation rejects duplicates and invalid numeric values", () => {
 
   assert.equal(validation.errors.phoneNumber, "号码已存在");
   assert.equal(validation.errors.priority, "优先级必须为大于等于1的整数");
-  assert.equal(validation.errors.prices, "租期价格不能小于0");
+  assert.equal(validation.errors.prices, undefined);
   assert.equal(validation.valid, false);
 });
 
@@ -365,6 +365,7 @@ test("batch import creates only valid unique numbers", () => {
   assert.equal(result.created.length, 1);
   assert.equal(result.created[0].id, 19);
   assert.equal(result.created[0].category, "NO_FOUR");
+  assert.deepEqual(result.created[0].prices, { 30: 0, 60: 0, 90: 0 });
   assert.deepEqual(result.invalid, ["invalid"]);
   assert.deepEqual(result.duplicates, [
     "+888 0576 3924",

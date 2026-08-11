@@ -7,6 +7,7 @@ import RentalAdminPrototype, * as RentalAdminModule from "../app/rental-admin";
 import { createPrototypeState } from "../app/prototype-state.mjs";
 import {
   createTelegramClientState,
+  getApplicablePackages,
   serializePrototype,
   TELEGRAM_STORAGE_KEY,
 } from "../app/telegram-client-state.mjs";
@@ -83,6 +84,18 @@ async function changeField(
   )[0];
   assert.ok(field, `missing field: ${ariaLabel}`);
   await act(async () => field.props.onChange({ target: { value } }));
+}
+
+async function setCheckbox(
+  root: TestRenderer.ReactTestInstance,
+  ariaLabel: string,
+  checked: boolean,
+) {
+  const field = root.findAll(
+    (item) => item.props["aria-label"] === ariaLabel,
+  )[0];
+  assert.ok(field, `missing checkbox: ${ariaLabel}`);
+  await act(async () => field.props.onChange({ target: { checked } }));
 }
 
 function createUserAdminFundFixture() {
@@ -264,6 +277,68 @@ test("rental fund reference navigates the parent and opens the exact rental draw
   } finally {
     await harness.unmountAndRestoreWindow();
   }
+});
+
+test("new number uses package pricing and saves customized package eligibility", async () => {
+  const NumbersPage = RentalAdminModule.NumbersPage;
+  assert.equal(typeof NumbersPage, "function");
+  const initialState = createPrototypeState();
+  let latestState = initialState;
+
+  function Harness() {
+    const [state, setState] = React.useState(initialState);
+    latestState = state;
+    return <NumbersPage
+      state={state}
+      setState={setState}
+      setToast={() => {}}
+      navigate={() => {}}
+      nowIso={initialState.now}
+    />;
+  }
+
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<Harness />);
+  });
+  await clickButton(renderer.root, "新增号码");
+
+  const dialogText = textContent(renderer.root);
+  assert.match(dialogText, /自动匹配/);
+  assert.match(dialogText, /自定义套餐/);
+  assert.match(dialogText, /价格统一在套餐配置中维护/);
+  assert.doesNotMatch(dialogText, /30天价格|60天价格|90天价格/);
+
+  await changeField(renderer.root, "完整号码", "+888 0111 2222");
+  await changeField(renderer.root, "优先级", "1");
+  await clickButtonContaining(renderer.root, "自定义套餐");
+  await setCheckbox(renderer.root, "选择套餐：30天限次（2次）", false);
+  await setCheckbox(renderer.root, "选择套餐：90天限次（6次）", true);
+  await clickButton(renderer.root, "确认新增");
+
+  const created = latestState.numbers.find(
+    (number) => number.phoneNumber === "+888 0111 2222",
+  );
+  assert.ok(created);
+  assert.deepEqual(
+    getApplicablePackages(latestState.packages, created.id).map((item) => item.id),
+    [3, 4, 5],
+  );
+  assert.ok(
+    (latestState.packages.find((item) => item.id === 1)
+      ?.excludedNumberIds as number[]).includes(created.id),
+  );
+  assert.ok(
+    latestState.packages.find((item) => item.id === 5)
+      ?.numberIds.includes(created.id),
+  );
+
+  const createdRow = renderer.root.findAllByType("tr").find(
+    (row) => textContent(row).includes(created.phoneNumber),
+  );
+  assert.ok(createdRow);
+  assert.match(textContent(createdRow), /3 个套餐/);
+  assert.doesNotMatch(textContent(createdRow), /65.*130.*195/);
 });
 
 test("resource management exposes the complete verification code order queue safely", async () => {

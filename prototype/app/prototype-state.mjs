@@ -334,6 +334,7 @@ export function createPrototypeState() {
     packages: packageFixtures.map((item) => ({
       ...item,
       scopeType: item.id === 2 || item.id === 5 ? "SELECTED" : "ALL",
+      excludedNumberIds: [],
       numberIds:
         item.id === 2 ? [1, 3, 7, 16] :
         item.id === 5 ? [2, 6, 9, 10] :
@@ -396,12 +397,6 @@ export function validateNumberDraft(draft, numbers, editingId = null) {
   if (!Number.isInteger(draft.priority) || draft.priority < 1) {
     errors.priority = "优先级必须为大于等于1的整数";
   }
-  const priceValues = [30, 60, 90].map((days) =>
-    Number(draft.prices?.[days]),
-  );
-  if (priceValues.some((price) => !Number.isFinite(price) || price < 0)) {
-    errors.prices = "租期价格不能小于0";
-  }
   return {
     valid: Object.keys(errors).length === 0,
     errors,
@@ -442,7 +437,7 @@ export function buildImportedNumbers(
       category: deriveNumberCategory(phoneNumber),
       status: "AVAILABLE",
       priority: 100,
-      prices: { 30: 65, 60: 130, 90: 195 },
+      prices: { 30: 0, 60: 0, 90: 0 },
       currentUser: null,
       rentalId: null,
       startedAt: null,

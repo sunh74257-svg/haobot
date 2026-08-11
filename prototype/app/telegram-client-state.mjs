@@ -193,7 +193,11 @@ function isPackageRow(row) {
     hasCentPrecision(row.basePrice) &&
     hasCentPrecision(row.unlimitedExtraFee) &&
     typeof row.enabled === "boolean" &&
-    Array.isArray(row.numberIds);
+    Array.isArray(row.numberIds) &&
+    row.numberIds.every(isId) &&
+    (row.excludedNumberIds === undefined ||
+      (Array.isArray(row.excludedNumberIds) &&
+        row.excludedNumberIds.every(isId)));
 }
 
 function isRentalRow(row) {
@@ -1436,9 +1440,36 @@ export function getApplicablePackages(packages, numberId) {
     .filter(
       (item) =>
         item.enabled &&
-        (item.scopeType === "ALL" || item.numberIds.includes(numberId)),
+        (item.scopeType === "ALL"
+          ? !(item.excludedNumberIds ?? []).includes(numberId)
+          : item.numberIds.includes(numberId)),
     )
     .sort((a, b) => a.sort - b.sort || a.id - b.id);
+}
+
+export function getNumberPackageSelection(packages, numberId) {
+  return getApplicablePackages(packages, numberId).map((item) => item.id);
+}
+
+export function applyNumberPackageSelection(
+  packages,
+  numberId,
+  selectedPackageIds,
+) {
+  const selected = new Set(selectedPackageIds);
+  return packages.map((item) => {
+    if (!item.enabled) return structuredClone(item);
+    if (item.scopeType === "ALL") {
+      const exclusions = new Set(item.excludedNumberIds ?? []);
+      if (selected.has(item.id)) exclusions.delete(numberId);
+      else exclusions.add(numberId);
+      return { ...item, excludedNumberIds: [...exclusions] };
+    }
+    const numberIds = new Set(item.numberIds);
+    if (selected.has(item.id)) numberIds.add(numberId);
+    else numberIds.delete(numberId);
+    return { ...item, numberIds: [...numberIds] };
+  });
 }
 
 export function getClientOrderTotal(order) {
@@ -1812,20 +1843,25 @@ export function createRenewalOrder(
   if (![30, 60, 90].includes(durationDays)) {
     throw new Error("续租周期无效");
   }
-  const number = businessState.numbers.find(
-    (item) => item.id === rental.numberId,
+  const packageItem = getApplicablePackages(
+    businessState.packages,
+    rental.numberId,
+  ).find(
+    (item) =>
+      item.durationDays === durationDays &&
+      item.mode === rental.packageMode,
   );
-  const basePrice = number?.prices?.[durationDays];
-  if (!Number.isFinite(basePrice)) throw new Error("续租价格不可用");
-  const extra =
-    rental.packageMode === "UNLIMITED" ? 10 * (durationDays / 30) : 0;
+  if (!packageItem) throw new Error("该号码暂无对应续租套餐");
+  const extra = packageItem.mode === "UNLIMITED"
+    ? packageItem.unlimitedExtraFee * (durationDays / 30)
+    : 0;
   return createServiceOrder(
     businessState,
     clientState,
     rental,
     "RENEWAL",
     durationDays,
-    basePrice + extra,
+    packageItem.basePrice + extra,
     nowIso,
   );
 }
@@ -1847,6 +1883,15 @@ export function createUpgradeOrder(
   if (rental.userId !== clientState.userId) {
     throw new Error("无权操作该租赁");
   }
+  const upgradePackage = getApplicablePackages(
+    businessState.packages,
+    rental.numberId,
+  ).find(
+    (item) =>
+      item.mode === "UNLIMITED" &&
+      item.durationDays === rental.durationDays,
+  );
+  if (!upgradePackage) throw new Error("该号码暂无无限次升级套餐");
   const remainingDays = Math.max(
     1,
     Math.ceil((Date.parse(rental.endsAt) - Date.parse(nowIso)) / 86_400_000),
@@ -1857,7 +1902,7 @@ export function createUpgradeOrder(
     rental,
     "UPGRADE",
     0,
-    10 * Math.ceil(remainingDays / 30),
+    upgradePackage.unlimitedExtraFee * Math.ceil(remainingDays / 30),
     nowIso,
   );
 }

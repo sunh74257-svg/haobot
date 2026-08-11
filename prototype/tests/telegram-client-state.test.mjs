@@ -485,6 +485,31 @@ test("version 8 persists a valid active code order reference", () => {
   assert.equal(restored.client.activeCodeOrderId, requested.order.id);
 });
 
+test("version 8 persists package exclusions and rejects malformed exclusion rows", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const valid = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
+  valid.business.packages[0].excludedNumberIds = [16];
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(valid),
+    fallbackBusiness,
+    fallbackClient,
+  );
+  assert.deepEqual(restored.business.packages[0].excludedNumberIds, [16]);
+
+  const malformed = structuredClone(valid);
+  malformed.business.packages[0].excludedNumberIds = "16";
+  assert.deepEqual(
+    loadPersistedPrototype(
+      JSON.stringify(malformed),
+      fallbackBusiness,
+      fallbackClient,
+    ),
+    { business: fallbackBusiness, client: fallbackClient },
+  );
+});
+
 test("version 8 rejects an active code order owned by another user or rental", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
@@ -2477,6 +2502,42 @@ test("applicable packages respect status and selected-number scope", () => {
   assert.deepEqual(packages.map((item) => item.id), [1, 2, 3, 4]);
 });
 
+test("number package selection updates automatic exclusions and selected scopes immutably", () => {
+  const business = createPrototypeState();
+  const original = structuredClone(business.packages);
+
+  assert.equal(typeof telegramClientState.getNumberPackageSelection, "function");
+  assert.equal(typeof telegramClientState.applyNumberPackageSelection, "function");
+
+  assert.deepEqual(
+    telegramClientState.getNumberPackageSelection(business.packages, 16),
+    [1, 2, 3, 4],
+  );
+
+  const updated = telegramClientState.applyNumberPackageSelection(
+    business.packages,
+    16,
+    [2, 3, 4, 5],
+  );
+
+  assert.deepEqual(business.packages, original, "input packages must not mutate");
+  assert.deepEqual(telegramClientState.getNumberPackageSelection(updated, 16), [2, 3, 4, 5]);
+  assert.deepEqual(
+    telegramClientState.getNumberPackageSelection(updated, 17),
+    telegramClientState.getNumberPackageSelection(original, 17),
+    "another number keeps its package eligibility",
+  );
+  assert.deepEqual(
+    getApplicablePackages(updated, 16).map((item) => item.id),
+    [2, 3, 4, 5],
+  );
+  assert.deepEqual(
+    updated.find((item) => item.id === 1)?.excludedNumberIds,
+    [16],
+  );
+  assert.ok(updated.find((item) => item.id === 5)?.numberIds.includes(16));
+});
+
 test("creating a client order locks an available number for ten minutes", () => {
   const business = createPrototypeState();
   const client = createTelegramClientState();
@@ -3099,6 +3160,7 @@ test("paid renewal extends from the original end date and adds limited quota", (
   const target = active.business.rentals.find(
     (item) => item.id === active.order.id,
   );
+  active.business.numbers.find((item) => item.id === target.numberId).prices[30] = 999;
   const originalEndsAt = target.endsAt;
   const originalQuota = target.totalUsageCount;
   const renewal = createRenewalOrder(
@@ -3108,6 +3170,7 @@ test("paid renewal extends from the original end date and adds limited quota", (
     30,
     "2026-07-30T08:25:40Z",
   );
+  assert.equal(renewal.order.originalAmount, 65, "renewal price comes from the package");
 
   const paid = completeClientPayment(
     renewal.business,
@@ -3138,12 +3201,16 @@ test("paid upgrade changes a limited rental to unlimited", () => {
   const target = active.business.rentals.find(
     (item) => item.id === active.order.id,
   );
+  active.business.packages.find(
+    (item) => item.mode === "UNLIMITED" && item.durationDays === target.durationDays,
+  ).unlimitedExtraFee = 13;
   const upgrade = createUpgradeOrder(
     active.business,
     active.client,
     target.id,
     "2026-07-30T08:25:40Z",
   );
+  assert.equal(upgrade.order.originalAmount, 13, "upgrade fee comes from the package");
 
   const paid = completeClientPayment(
     upgrade.business,

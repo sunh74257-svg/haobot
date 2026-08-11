@@ -64,6 +64,14 @@ type VerificationRental = {
   packageMode: "LIMITED" | "UNLIMITED";
 };
 type SceneNavigation = (scene: string, label: string) => void;
+type RentalPackage = {
+  id: number;
+  name: string;
+  mode: "LIMITED" | "UNLIMITED";
+  durationDays: number;
+  basePrice: number;
+  unlimitedExtraFee: number;
+};
 
 type ClientProps = {
   businessState: any;
@@ -251,7 +259,7 @@ function NumberCategoryScene({
   );
 }
 
-function NumberListScene({
+export function NumberListScene({
   businessState,
   clientState,
   nowIso,
@@ -268,7 +276,7 @@ function NumberListScene({
   const actions: InlineAction[] = pageData.rows.map((number: any) => ({
     label:
       number.status === "AVAILABLE"
-        ? `🟢 ${number.phoneNumber}（${number.prices[30]}U/${number.prices[60]}U/${number.prices[90]}U）`
+        ? `🟢 ${number.phoneNumber}（点击查看套餐）`
         : `🔴 ${number.phoneNumber}（暂不可租）`,
     onClick: () => onSelect(number),
   }));
@@ -306,15 +314,20 @@ function NumberListScene({
   );
 }
 
-function NumberDetailScene({
+const packageSalePrice = (packageItem: RentalPackage) =>
+  packageItem.basePrice + (packageItem.mode === "UNLIMITED"
+    ? packageItem.unlimitedExtraFee * (packageItem.durationDays / 30)
+    : 0);
+
+export function NumberDetailScene({
   number,
   packages,
   nowIso,
   onPackage,
   onNavigate,
 }: any) {
-  const actions: InlineAction[] = packages.map((packageItem: any) => ({
-    label: packageItem.name,
+  const actions: InlineAction[] = packages.map((packageItem: RentalPackage) => ({
+    label: `${packageItem.name} · ${money(packageSalePrice(packageItem))}`,
     onClick: () => onPackage(packageItem),
   }));
   actions.push({ label: "返回号码列表", scene: "NUMBER_LIST" });
@@ -327,11 +340,8 @@ function NumberDetailScene({
       <h3>📲 号码详情</h3>
       <p>🟢 可租</p>
       <div className="tg-phone-number">{number.phoneNumber}</div>
-      <p><strong>价格：</strong></p>
-      <p>30天：{money(number.prices[30])}</p>
-      <p>60天：{money(number.prices[60])}</p>
-      <p>90天：{money(number.prices[90])}</p>
-      <p>无限次每30天额外收费：10.00U</p>
+      <p><strong>套餐与价格：</strong></p>
+      <p>价格由套餐配置统一计算，请选择可用套餐。</p>
       <p>请选择租用套餐：</p>
     </BotMessage>
   );
@@ -864,40 +874,46 @@ export function CodeFailedScene({
   );
 }
 
-function RenewalScene({
+export function RenewalScene({
   rental,
   number,
+  packages,
   nowIso,
   onRenew,
   onNavigate,
 }: any) {
+  const renewalPackages = packages.filter(
+    (packageItem: RentalPackage) => packageItem.mode === rental.packageMode,
+  );
   return (
     <BotMessage
       nowIso={nowIso}
       onNavigate={onNavigate}
       actions={[
-        { label: `续租30天 · ${money(number.prices[30])}`, onClick: () => onRenew(30) },
-        { label: `续租60天 · ${money(number.prices[60])}`, onClick: () => onRenew(60) },
-        { label: `续租90天 · ${money(number.prices[90])}`, onClick: () => onRenew(90) },
-        { label: "返回号码详情", scene: "RENTAL_DETAIL" },
+        ...renewalPackages.map((packageItem: RentalPackage) => ({
+          label: `${packageItem.name} · ${money(packageSalePrice(packageItem))}`,
+          onClick: () => onRenew(packageItem.durationDays),
+        })),
+        { label: "返回号码详情", scene: "RENTAL_DETAIL" as const },
       ]}
     >
       <h3>🔄 续租号码</h3>
       <p>当前号码：{number.phoneNumber}</p>
       <p>当前到期时间：{dateLabel(rental.endsAt)}</p>
-      <p>请选择续租时长：</p>
+      <p>请选择续租套餐：</p>
       {rental.packageMode === "LIMITED" && (
         <div className="tg-info-box">
-          续租30/60/90天，支付成功后分别增加2/4/6次收码额度。
+          支付成功后，系统按照所选套餐增加对应租期和收码额度。
         </div>
       )}
     </BotMessage>
   );
 }
 
-function UpgradeScene({
+export function UpgradeScene({
   rental,
   number,
+  packages,
   nowIso,
   onUpgrade,
   onNavigate,
@@ -906,21 +922,36 @@ function UpgradeScene({
     1,
     Math.ceil((Date.parse(rental.endsAt) - Date.parse(nowIso)) / 86_400_000),
   );
-  const price = 10 * Math.ceil(remainingDays / 30);
+  const upgradePackage = packages.find(
+    (packageItem: RentalPackage) =>
+      packageItem.mode === "UNLIMITED" &&
+      packageItem.durationDays === rental.durationDays,
+  );
+  const price = upgradePackage
+    ? upgradePackage.unlimitedExtraFee * Math.ceil(remainingDays / 30)
+    : null;
   return (
     <BotMessage
       nowIso={nowIso}
       onNavigate={onNavigate}
       actions={[
-        { label: `确认升级 · ${money(price)}`, onClick: onUpgrade, tone: "accent" },
-        { label: "返回号码详情", scene: "RENTAL_DETAIL" },
+        ...(price === null ? [] : [
+          { label: `确认升级 · ${money(price)}`, onClick: onUpgrade, tone: "accent" as const },
+        ]),
+        { label: "返回号码详情", scene: "RENTAL_DETAIL" as const },
       ]}
     >
       <h3>♾ 升级无限次</h3>
       <p>当前号码：{number.phoneNumber}</p>
       <p>剩余租期：{remainingDays}天</p>
-      <p>升级补差价：<strong>{money(price)}</strong></p>
-      <p>支付成功后，当前租期内接收验证码不再扣减次数。</p>
+      {price === null ? (
+        <p>当前号码暂无可用的无限次升级套餐。</p>
+      ) : (
+        <>
+          <p>升级补差价：<strong>{money(price)}</strong></p>
+          <p>支付成功后，当前租期内接收验证码不再扣减次数。</p>
+        </>
+      )}
     </BotMessage>
   );
 }
@@ -1750,6 +1781,10 @@ export default function TelegramClientPrototype({
               number={businessState.numbers.find(
                 (item: any) => item.id === activeRental.numberId,
               )}
+              packages={getApplicablePackages(
+                businessState.packages,
+                activeRental.numberId,
+              )}
               nowIso={nowIso}
               onRenew={createRenewal}
               onNavigate={navigate}
@@ -1760,6 +1795,10 @@ export default function TelegramClientPrototype({
               rental={activeRental}
               number={businessState.numbers.find(
                 (item: any) => item.id === activeRental.numberId,
+              )}
+              packages={getApplicablePackages(
+                businessState.packages,
+                activeRental.numberId,
               )}
               nowIso={nowIso}
               onUpgrade={createUpgrade}
