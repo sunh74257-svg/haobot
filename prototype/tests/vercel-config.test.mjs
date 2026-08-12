@@ -16,3 +16,14 @@ test("Vercel uses the native Next.js webpack build", async () => {
   assert.equal(vercelJson.framework, "nextjs");
   assert.equal(vercelJson.buildCommand, "npm run vercel-build");
 });
+
+test("repository-root Vercel deployment forwards to the prototype app", async () => {
+  const rootConfig = JSON.parse(
+    await readFile(new URL("../vercel.json", root), "utf8"),
+  );
+
+  assert.equal(rootConfig.framework, "nextjs");
+  assert.equal(rootConfig.installCommand, "npm install --prefix prototype");
+  assert.equal(rootConfig.buildCommand, "npm run vercel-build --prefix prototype");
+  assert.equal(rootConfig.outputDirectory, "prototype/.next");
+});
