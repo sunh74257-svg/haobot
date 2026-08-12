@@ -54,8 +54,15 @@ export function createUsernameRentalFixtures() {
 }
 
 export function getUsernameAdminInbox(businessState, adminId) {
+  const newestByOrder = new Set();
   return (businessState.usernameAdminNotifications ?? [])
     .filter((row) => row.adminId === Number(adminId))
+    .sort((a, b) => Date.parse(b.deliveredAt) - Date.parse(a.deliveredAt) || b.id - a.id)
+    .filter((notification) => {
+      if (newestByOrder.has(notification.orderId)) return false;
+      newestByOrder.add(notification.orderId);
+      return true;
+    })
     .map((notification) => ({ notification, order: (businessState.usernameRentalOrders ?? []).find((order) => order.id === notification.orderId) ?? null }))
     .filter((item) => item.order)
     .sort((a, b) => Date.parse(b.notification.deliveredAt) - Date.parse(a.notification.deliveredAt) || b.notification.id - a.notification.id);

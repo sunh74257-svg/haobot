@@ -73,13 +73,18 @@ test("administrator Bot renders and completes a username binding order", async (
   let latestState = createPrototypeState();
   function Harness() {
     const [state, setState] = useState(latestState);
-    return <TgAdminBotPrototype businessState={state} setBusinessState={(next) => setState((current) => { const value = typeof next === "function" ? next(current) : next; latestState = value; return value; })} nowIso={latestState.now} initialAdminId={1} onReturnAdmin={() => {}} onOpenBackendOrder={() => {}} />;
+    return <TgAdminBotPrototype businessState={state} setBusinessState={(next) => setState((current) => { const value = typeof next === "function" ? next(current) : next; latestState = value; return value; })} nowIso={latestState.now} initialAdminId={1} onReturnAdmin={() => {}} onOpenBackendOrder={(orderId) => opened.push(orderId)} />;
   }
+  const opened: number[] = [];
   let renderer!: TestRenderer.ReactTestRenderer;
   await act(async () => { renderer = TestRenderer.create(<Harness />); });
   const usernameCard = renderer.root.findAll((node) => node.props["data-username-order-id"] === 501)[0];
   assert.ok(usernameCard);
   for (const label of ["用户名绑定订单", "@mint", "Haobot 产品频道", "领取处理", "完成绑定", "标记失败", "后台查看"]) assert.match(textContent(usernameCard), new RegExp(label));
+  const openBackend = usernameCard.findAllByType("button").find((node) => textContent(node) === "后台查看");
+  assert.ok(openBackend);
+  await act(async () => openBackend.props.onClick());
+  assert.deepEqual(opened, [501]);
   const click = async (label: string) => { const card = renderer.root.findAll((node) => node.props["data-username-order-id"] === 501)[0]; const b = card.findAllByType("button").find((n) => textContent(n) === label); assert.ok(b); await act(async () => b.props.onClick()); };
   await click("领取处理");
   assert.equal(latestState.usernameRentalOrders.find((o) => o.id === 501)?.status, "PROCESSING");

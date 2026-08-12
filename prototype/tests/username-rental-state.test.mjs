@@ -7,6 +7,7 @@ import {
   completeUsernameBinding,
   completeUsernameUnbinding,
   createUsernameRentalOrder,
+  getUsernameAdminInbox,
   getUsernameAutoMatchPackageIds,
   payUsernameRentalOrder,
   submitUsernameTargetProfile,
@@ -81,6 +82,9 @@ test("username order flows from payment through profile and manual binding", () 
   assert.equal(submitted.order.status, "WAITING_BIND");
   assert.equal(state.usernameProducts[0].status, "WAITING_BIND");
   assert.equal(state.usernameAdminNotifications.filter((row) => row.type === "PROFILE_SUBMITTED").length, 2);
+  const adminInbox = getUsernameAdminInbox(state, 1);
+  assert.equal(adminInbox.filter((item) => item.order.id === created.order.id).length, 1);
+  assert.equal(adminInbox.find((item) => item.order.id === created.order.id)?.notification.type, "PROFILE_SUBMITTED");
 
   const claimed = claimUsernameDeliveryOrder(state, created.order.id, 1, "2026-08-12T08:03:00.000Z", "WEB_ADMIN");
   state = claimed.business;

@@ -214,6 +214,7 @@ export default function RentalAdminPrototype() {
   const [toast, setToast] = useState("");
   const [focusedRentalReferenceNo, setFocusedRentalReferenceNo] = useState<string | null>(null);
   const [focusedCodeOrderId, setFocusedCodeOrderId] = useState<number | null>(null);
+  const [focusedUsernameOrderId, setFocusedUsernameOrderId] = useState<number | null>(null);
   const [selectedTgAdminId, setSelectedTgAdminId] = useState<number | null>(1);
 
   useEffect(() => {
@@ -296,9 +297,14 @@ export default function RentalAdminPrototype() {
         nowIso={nowIso}
         initialAdminId={selectedTgAdminId}
         onReturnAdmin={() => setViewMode("ADMIN")}
-        onOpenBackendOrder={(orderId) => {
-          setFocusedCodeOrderId(orderId);
-          navigate("resources");
+        onOpenBackendOrder={(orderId, kind) => {
+          if (kind === "USERNAME") {
+            setFocusedUsernameOrderId(orderId);
+            navigate("usernameRentals");
+          } else {
+            setFocusedCodeOrderId(orderId);
+            navigate("resources");
+          }
           setViewMode("ADMIN");
         }}
       />
@@ -442,6 +448,8 @@ export default function RentalAdminPrototype() {
               setState={setState}
               setToast={setToast}
               nowIso={nowIso}
+              focusOrderId={focusedUsernameOrderId}
+              onFocusConsumed={() => setFocusedUsernameOrderId(null)}
               onOpenAdminBot={(adminId: number) => {
                 setSelectedTgAdminId(adminId);
                 setViewMode("TELEGRAM_ADMIN");
