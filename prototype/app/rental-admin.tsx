@@ -73,8 +73,9 @@ import {
   updateTgAdminAccount,
 } from "./tg-admin-notification-state.mjs";
 import UserAdminPage from "./user-admin";
+import UsernameRentalAdminPage from "./username-rental-admin";
 
-type PageKey = "overview" | "resources" | "rentals" | "users";
+type PageKey = "overview" | "resources" | "rentals" | "usernameRentals" | "users";
 type ResourceTab = "numbers" | "codeOrders" | "packages";
 type BusinessState = ReturnType<typeof createPrototypeState>;
 type BusinessNumber = BusinessState["numbers"][number];
@@ -149,6 +150,7 @@ const menus = [
   { key: "overview" as PageKey, label: "租赁概览", icon: LayoutDashboard },
   { key: "resources" as PageKey, label: "号码资源管理", icon: Boxes },
   { key: "rentals" as PageKey, label: "租赁管理", icon: FileText },
+  { key: "usernameRentals" as PageKey, label: "用户名租赁", icon: Users },
   { key: "users" as PageKey, label: "用户中心", icon: Users },
 ];
 
@@ -175,6 +177,7 @@ const pageDescription: Record<PageKey, string> = {
   overview: "实时掌握号码库存、租赁状态与待处理业务",
   resources: "统一维护号码优先级、适用套餐与收码订单",
   rentals: "统一处理订单支付、租期和使用次数",
+  usernameRentals: "维护用户名商品、交付订单与频道群组绑定",
   users: "统一管理用户资料、账户余额与冻结状态",
 };
 
@@ -392,7 +395,7 @@ export default function RentalAdminPrototype() {
         <main className="content">
           <div className="page-heading">
             <div>
-              <div className="breadcrumb">号码租赁后台 / {menus.find((item) => item.key === activePage)?.label}</div>
+              <div className="breadcrumb">租赁业务后台 / {menus.find((item) => item.key === activePage)?.label}</div>
               <h1>{menus.find((item) => item.key === activePage)?.label}</h1>
               <p>{pageDescription[activePage]}</p>
             </div>
@@ -430,6 +433,18 @@ export default function RentalAdminPrototype() {
                 setFocusedRentalReferenceNo((current) =>
                   current === focusedRentalReferenceNo ? null : current
                 );
+              }}
+            />
+          )}
+          {activePage === "usernameRentals" && (
+            <UsernameRentalAdminPage
+              state={state}
+              setState={setState}
+              setToast={setToast}
+              nowIso={nowIso}
+              onOpenAdminBot={(adminId: number) => {
+                setSelectedTgAdminId(adminId);
+                setViewMode("TELEGRAM_ADMIN");
               }}
             />
           )}

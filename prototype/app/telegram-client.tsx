@@ -43,6 +43,7 @@ import {
   startClientVerificationCodeRequest,
   synchronizeClientVerificationCode,
 } from "./telegram-client-state.mjs";
+import TelegramUsernameRental from "./telegram-username-rental";
 
 type TelegramClientState = ReturnType<typeof createTelegramClientState> & {
   lastUserMessage?: string;
@@ -84,6 +85,7 @@ type ClientProps = {
 
 const customMenu = [
   ["💎 号码租赁", "NUMBER_CATEGORY"],
+  ["🏆 用户名租赁", "USERNAME_CATEGORY"],
   ["👤 我的号码", "MY_NUMBERS"],
   ["📋 我的订单", "MY_ORDERS"],
   ["🎟 优惠码", "COUPON"],
@@ -152,6 +154,7 @@ function HomeScene({
       onNavigate={onNavigate}
       actions={[
         { label: "💎 租用号码", scene: "NUMBER_CATEGORY", tone: "accent" },
+        { label: "🏆 租用用户名", scene: "USERNAME_CATEGORY" },
         { label: "👤 我的号码", scene: "MY_NUMBERS" },
         { label: "📋 我的订单", scene: "MY_ORDERS" },
         { label: "💰 余额充值", scene: "RECHARGE" },
@@ -1507,6 +1510,16 @@ export default function TelegramClientPrototype({
               onNavigate={navigate}
             />
           )}
+          {clientState.scene.startsWith("USERNAME_") && clientState.scene !== "USERNAME_HISTORY" && (
+            <TelegramUsernameRental
+              businessState={businessState}
+              setBusinessState={setBusinessState}
+              clientState={clientState}
+              setClientState={setClientState}
+              nowIso={nowIso}
+              onBackHome={() => navigate("HOME", "返回首页")}
+            />
+          )}
           {[
             "PERSONAL_CENTER",
             "ANONYMOUS_HISTORY",
@@ -1824,6 +1837,13 @@ export default function TelegramClientPrototype({
           )}
           {![
             "HOME",
+            "USERNAME_CATEGORY",
+            "USERNAME_LIST",
+            "USERNAME_DETAIL",
+            "USERNAME_CONFIRM",
+            "USERNAME_ORDER",
+            "USERNAME_PROFILE",
+            "USERNAME_WAITING",
             "RULES",
             "SUPPORT",
             "NUMBER_CATEGORY",
