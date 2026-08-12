@@ -1,6 +1,7 @@
 import { createUserAccountFixtures } from "./user-account-state.mjs";
 import { expireRechargeOrders } from "./recharge-order-state.mjs";
 import { expireVerificationCodeOrders } from "./verification-code-order-state.mjs";
+import { createUsernameRentalFixtures, synchronizeUsernameRentals } from "./username-rental-state.mjs";
 
 const now = new Date("2026-07-30T08:25:40Z");
 
@@ -347,6 +348,7 @@ export function createPrototypeState() {
     tgAdminNotifications: tgAdminNotificationFixtures,
     rechargeSettings: rechargeSettingsFixture,
     rechargeOrders: rechargeOrderFixtures,
+    ...createUsernameRentalFixtures(),
     ...userAccountFixtures,
   });
 }
@@ -558,10 +560,10 @@ export function synchronizeTimedState(state, nowIso) {
     }
   }
 
-  return expireVerificationCodeOrders(
+  return synchronizeUsernameRentals(expireVerificationCodeOrders(
     expireRechargeOrders(next, nowIso),
     nowIso,
-  );
+  ), nowIso);
 }
 
 export function getOverviewMetrics(state, nowIso) {

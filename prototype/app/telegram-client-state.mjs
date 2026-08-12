@@ -25,15 +25,17 @@ import {
 import {
   ensureVerificationCodeOrderNotifications,
 } from "./tg-admin-notification-state.mjs";
+import { createUsernameRentalFixtures } from "./username-rental-state.mjs";
 
 export const TELEGRAM_STORAGE_KEY = "haobot.telegram-prototype.v1";
-export const TELEGRAM_STATE_VERSION = 9;
+export const TELEGRAM_STATE_VERSION = 10;
 const VERSION_THREE = 3;
 const VERSION_FOUR = 4;
 const VERSION_FIVE = 5;
 const VERSION_SIX = 6;
 const VERSION_SEVEN = 7;
 const VERSION_EIGHT = 8;
+const VERSION_NINE = 9;
 const DEFAULT_REQUIRED_CONFIRMATIONS = 12;
 const FUND_CATEGORY_VALUES = new Set(Object.values(FUND_CATEGORIES));
 const REFERENCE_TYPE_VALUES = new Set(Object.values(REFERENCE_TYPES));
@@ -51,6 +53,10 @@ export function createTelegramClientState() {
     activeRentalId: null,
     activeRechargeOrderId: null,
     activeCodeOrderId: null,
+    selectedUsernameCategory: null,
+    selectedUsernameId: null,
+    selectedUsernamePackageId: null,
+    activeUsernameOrderId: null,
     appliedCoupon: null,
     rechargeReturnScene: "PERSONAL_CENTER",
     messages: [],
@@ -1022,11 +1028,29 @@ function isValidVersionEightBusinessState(business) {
     hasValidTgAdminCollections(business);
 }
 
-function isValidBusinessState(business) {
+function isValidVersionNineBusinessState(business) {
   return isValidVersionEightBusinessState(business) &&
     business.packages.every(
       (packageItem) => typeof packageItem.autoMatchNewNumbers === "boolean",
     );
+}
+
+function isValidUsernameBusinessState(business) {
+  if (!Array.isArray(business.usernameProducts) || !Array.isArray(business.usernamePackages) ||
+    !Array.isArray(business.usernameRentalOrders) || !Array.isArray(business.usernameAdminNotifications)) return false;
+  const productIds = new Set(business.usernameProducts.map((row) => row.id));
+  const packageIds = new Set(business.usernamePackages.map((row) => row.id));
+  const orderIds = new Set(business.usernameRentalOrders.map((row) => row.id));
+  const adminIds = new Set(business.tgAdminAccounts.map((row) => row.id));
+  if (productIds.size !== business.usernameProducts.length || packageIds.size !== business.usernamePackages.length || orderIds.size !== business.usernameRentalOrders.length) return false;
+  if (!business.usernameProducts.every((row) => isRecord(row) && Number.isInteger(row.id) && /^@[A-Za-z0-9_]{4,32}$/.test(row.username) && ["FOUR_CHAR", "OG"].includes(row.category) && Number.isInteger(row.priority) && row.priority >= 1)) return false;
+  if (!business.usernamePackages.every((row) => isRecord(row) && Number.isInteger(row.id) && isNonEmptyString(row.name) && [30, 60, 90].includes(row.durationDays) && hasCentPrecision(row.basePrice) && typeof row.autoMatchNewUsernames === "boolean" && typeof row.enabled === "boolean" && Array.isArray(row.usernameIds) && row.usernameIds.every((id) => productIds.has(id)) && Array.isArray(row.excludedUsernameIds) && row.excludedUsernameIds.every((id) => productIds.has(id)))) return false;
+  if (!business.usernameRentalOrders.every((row) => isRecord(row) && Number.isInteger(row.id) && productIds.has(row.usernameId) && packageIds.has(row.packageId) && isNonEmptyString(row.orderNo) && isNonEmptyString(row.userId) && isNonEmptyString(row.userName) && Array.isArray(row.timeline))) return false;
+  return business.usernameAdminNotifications.every((row) => isRecord(row) && Number.isInteger(row.id) && orderIds.has(row.orderId) && adminIds.has(row.adminId) && ["PAID_WAITING_PROFILE", "PROFILE_SUBMITTED", "EXPIRING_SOON", "UNBIND_REQUIRED"].includes(row.type));
+}
+
+function isValidBusinessState(business) {
+  return isValidVersionNineBusinessState(business) && isValidUsernameBusinessState(business);
 }
 
 function normalizeLegacyRechargeFromAddresses(business) {
@@ -1079,7 +1103,12 @@ function isValidClientState(client, business) {
             order.id === client.activeCodeOrderId &&
             order.userId === client.userId &&
             order.rentalId === client.activeRentalId,
-        )));
+        ))) &&
+    (client.selectedUsernameCategory === null || ["FOUR_CHAR", "OG"].includes(client.selectedUsernameCategory)) &&
+    isNullableId(client.selectedUsernameId) &&
+    isNullableId(client.selectedUsernamePackageId) &&
+    isNullableId(client.activeUsernameOrderId) &&
+    (client.activeUsernameOrderId === null || business.usernameRentalOrders.some((order) => order.id === client.activeUsernameOrderId && order.userId === client.userId));
 }
 
 function migrateVersionThreeToFour(parsed) {
@@ -1406,15 +1435,36 @@ function migrateVersionEightToNine(parsed) {
     throw new Error("invalid version 8 state");
   }
   const migrated = structuredClone(parsed);
-  migrated.version = TELEGRAM_STATE_VERSION;
+  migrated.version = VERSION_NINE;
   migrated.business.packages = migrated.business.packages.map((item) => ({
     ...item,
     autoMatchNewNumbers: item.scopeType === "ALL",
   }));
-  if (!isValidBusinessState(migrated.business) ||
+  if (!isValidVersionNineBusinessState(migrated.business) ||
     !isValidClientState(migrated.client, migrated.business)) {
     throw new Error("invalid migrated version 9 state");
   }
+  return migrated;
+}
+
+function migrateVersionNineToTen(parsed) {
+  if (!isRecord(parsed) || parsed.version !== VERSION_NINE || !isValidVersionNineBusinessState(parsed.business)) {
+    throw new Error("invalid version 9 state");
+  }
+  const migrated = structuredClone(parsed);
+  migrated.version = TELEGRAM_STATE_VERSION;
+  const fixtures = createUsernameRentalFixtures();
+  for (const [key, value] of Object.entries(fixtures)) {
+    if (migrated.business[key] === undefined) migrated.business[key] = value;
+  }
+  const clientDefaults = {
+    selectedUsernameCategory: null, selectedUsernameId: null,
+    selectedUsernamePackageId: null, activeUsernameOrderId: null,
+  };
+  for (const [key, value] of Object.entries(clientDefaults)) {
+    if (migrated.client[key] === undefined) migrated.client[key] = value;
+  }
+  if (!isValidBusinessState(migrated.business) || !isValidClientState(migrated.client, migrated.business)) throw new Error("invalid migrated version 10 state");
   return migrated;
 }
 
@@ -1443,6 +1493,9 @@ export function loadPersistedPrototype(
     }
     if (parsed.version === VERSION_EIGHT) {
       parsed = migrateVersionEightToNine(parsed);
+    }
+    if (parsed.version === VERSION_NINE) {
+      parsed = migrateVersionNineToTen(parsed);
     }
     if (
       parsed.version !== TELEGRAM_STATE_VERSION ||

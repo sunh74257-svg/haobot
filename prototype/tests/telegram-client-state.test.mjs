@@ -96,7 +96,7 @@ function assertVersionThreeMutationRejected(mutate, label) {
   assert.deepEqual(restored.client, fallbackClient, label);
 }
 
-test("migrates an actual base-version v3 payload to v9 without losing state", () => {
+test("migrates an actual base-version v3 payload to v10 without losing state", () => {
   const payload = createActualBaseVersionThreePayload();
   payload.business.rechargeSettings.receivingAddress = "TLegacySharedAddress";
   payload.business.rechargeSettings.minBaseAmount = 20;
@@ -120,7 +120,7 @@ test("migrates an actual base-version v3 payload to v9 without losing state", ()
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 9);
+  assert.equal(TELEGRAM_STATE_VERSION, 10);
   assert.deepEqual({
     users: restored.business.users,
     rentals: restored.business.rentals,
@@ -252,7 +252,7 @@ test("migrates v4 fund rows to v5 without changing money or references", () => {
   const fallbackClient = createTelegramClientState();
   assert.notDeepEqual(client, fallbackClient);
   const restored = loadPersistedPrototype(payload, fallback, fallbackClient);
-  assert.equal(TELEGRAM_STATE_VERSION, 9);
+  assert.equal(TELEGRAM_STATE_VERSION, 10);
   assert.notDeepEqual(restored.business, fallback);
   assert.equal(restored.business.now, "2026-08-01T12:00:00Z");
   assert.equal(
@@ -351,7 +351,7 @@ test("migrates v5 recharge orders with a null sender address", () => {
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 9);
+  assert.equal(TELEGRAM_STATE_VERSION, 10);
   assert.equal(restored.business.now, payload.business.now);
   assert.equal(restored.client.scene, payload.client.scene);
   assert.ok(
@@ -409,7 +409,7 @@ test("migrates version 6 through v9 without losing legacy business data", () => 
     createTelegramClientState(),
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 9);
+  assert.equal(TELEGRAM_STATE_VERSION, 10);
   assert.deepEqual(restored.business, {
     ...legacyBusiness,
     verificationCodeOrders: [],
@@ -447,7 +447,7 @@ test("migrates version 7 with TG administrators and stable handlers", () => {
     restored.client,
   ));
 
-  assert.equal(serialized.version, 9);
+  assert.equal(serialized.version, 10);
   assert.equal(restored.business.tgAdminAccounts.length, 3);
   assert.ok(
     restored.business.verificationCodeOrders.every(
@@ -462,7 +462,7 @@ test("migrates version 7 with TG administrators and stable handlers", () => {
   );
 });
 
-test("version 9 persists a valid active code order reference", () => {
+test("version 10 persists a valid active code order reference", () => {
   const paid = createPaidClientRental();
   const requested = telegramClientState.startClientVerificationCodeRequest(
     paid.business,
@@ -485,7 +485,7 @@ test("version 9 persists a valid active code order reference", () => {
   assert.equal(restored.client.activeCodeOrderId, requested.order.id);
 });
 
-test("version 9 persists package exclusions and rejects malformed exclusion rows", () => {
+test("version 10 persists package exclusions and rejects malformed exclusion rows", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const valid = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
@@ -527,7 +527,7 @@ test("auto-match package ids include only enabled configured packages", () => {
   );
 });
 
-test("version 8 migrates package auto-match defaults into version 9", () => {
+test("version 8 migrates package auto-match defaults into version 10", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const payload = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
@@ -542,7 +542,7 @@ test("version 8 migrates package auto-match defaults into version 9", () => {
     fallbackClient,
   );
 
-  assert.equal(TELEGRAM_STATE_VERSION, 9);
+  assert.equal(TELEGRAM_STATE_VERSION, 10);
   assert.equal(
     restored.business.packages.find((item) => item.scopeType === "ALL")
       .autoMatchNewNumbers,
@@ -555,7 +555,7 @@ test("version 8 migrates package auto-match defaults into version 9", () => {
   );
 });
 
-test("version 9 rejects malformed package auto-match configuration", () => {
+test("version 10 rejects malformed package auto-match configuration", () => {
   const fallbackBusiness = createPrototypeState();
   const fallbackClient = createTelegramClientState();
   const malformed = JSON.parse(
@@ -571,6 +571,49 @@ test("version 9 rejects malformed package auto-match configuration", () => {
     ),
     { business: fallbackBusiness, client: fallbackClient },
   );
+});
+
+test("version 9 migrates username rental collections and client selection into version 10", () => {
+  const business = createPrototypeState();
+  const client = createTelegramClientState();
+  const legacy = JSON.parse(serializePrototype(business, client));
+  legacy.version = 9;
+  delete legacy.business.usernameProducts;
+  delete legacy.business.usernamePackages;
+  delete legacy.business.usernameRentalOrders;
+  delete legacy.business.usernameAdminNotifications;
+  delete legacy.client.selectedUsernameCategory;
+  delete legacy.client.selectedUsernameId;
+  delete legacy.client.selectedUsernamePackageId;
+  delete legacy.client.activeUsernameOrderId;
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(legacy),
+    business,
+    client,
+  );
+
+  assert.equal(TELEGRAM_STATE_VERSION, 10);
+  assert.equal(restored.business.usernameProducts.length, 8);
+  assert.equal(restored.business.usernamePackages.length, 3);
+  assert.equal(restored.business.usernameRentalOrders.length, 6);
+  assert.equal(restored.client.selectedUsernameCategory, null);
+  assert.equal(restored.client.activeUsernameOrderId, null);
+});
+
+test("version 10 rejects dangling username rental relationships", () => {
+  const fallbackBusiness = createPrototypeState();
+  const fallbackClient = createTelegramClientState();
+  const malformed = JSON.parse(serializePrototype(fallbackBusiness, fallbackClient));
+  malformed.business.usernameRentalOrders[0].usernameId = 99999;
+
+  const restored = loadPersistedPrototype(
+    JSON.stringify(malformed),
+    fallbackBusiness,
+    fallbackClient,
+  );
+  assert.deepEqual(restored.business, fallbackBusiness);
+  assert.deepEqual(restored.client, fallbackClient);
 });
 
 test("version 9 rejects an active code order owned by another user or rental", () => {
@@ -1679,7 +1722,7 @@ test("persisted prototype state round-trips with a version", () => {
   );
 
   assert.equal(restored.client.userId, CLIENT_USER_ID);
-  assert.equal(JSON.parse(serializePrototype(business, client)).version, 9);
+  assert.equal(JSON.parse(serializePrototype(business, client)).version, 10);
   assert.equal(restored.business.users.length, business.users.length);
   assert.equal(restored.business.numbers.length, business.numbers.length);
 });
