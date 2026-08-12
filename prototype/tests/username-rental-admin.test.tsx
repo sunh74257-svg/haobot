@@ -26,3 +26,41 @@ test("username backend exposes pool delivery orders and package configuration", 
   assert.match(text(renderer.root), /30天用户名租赁/);
   assert.match(text(renderer.root), /自动匹配/);
 });
+
+test("username product editor uses a centered overlay and structured modal", async () => {
+  const state = createPrototypeState();
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <UsernameRentalAdminPage
+        state={state}
+        setState={() => {}}
+        setToast={() => {}}
+        nowIso={state.now}
+        onOpenAdminBot={() => {}}
+      />,
+    );
+  });
+
+  await act(async () => button(renderer.root, "新增用户名").props.onClick());
+
+  const overlay = renderer.root.findAll(
+    (node) => typeof node.props.className === "string"
+      && node.props.className.split(" ").includes("modal-overlay"),
+  );
+  assert.equal(overlay.length, 1);
+  assert.equal(
+    overlay[0].findAll(
+      (node) => typeof node.props.className === "string"
+        && node.props.className.split(" ").includes("modal-body"),
+    ).length,
+    1,
+  );
+  assert.equal(
+    overlay[0].findAll(
+      (node) => typeof node.props.className === "string"
+        && node.props.className.split(" ").includes("modal-footer"),
+    ).length,
+    1,
+  );
+});

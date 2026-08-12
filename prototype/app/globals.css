@@ -342,7 +342,6 @@ input:focus, select:focus, textarea:focus { border-color: #73aaf1; box-shadow: 0
 .fund-ledger .pagination > span { white-space: nowrap; }
 @keyframes fund-row-highlight { from { background: #fff5d9; } to { background: transparent; } }
 
-.username-order-focused { animation: username-order-highlight 2.4s ease-out; }
 @keyframes username-order-highlight { from { background: #e8f3ff; } to { background: transparent; } }
 
 @media (max-width: 1200px) {
@@ -388,12 +387,30 @@ input:focus, select:focus, textarea:focus { border-color: #73aaf1; box-shadow: 0
 .telegram-prototype .tg-balance-line { border: 1px solid #dceaf2; }
 .telegram-prototype .tg-balance-line strong { color: #247ead; font-size: 15px; }
 .telegram-prototype .tg-countdown { gap: 12px; }
-.username-rental-admin small { display:block; color:#8b98a9; margin-top:3px; }
-.username-package-checks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:14px 0; }
-.username-package-checks label { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:9px; padding:12px; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; }
-.username-package-checks input { width:16px; height:16px; }
-.username-package-checks b { color:#32618b; }
-.username-rental-admin textarea { min-height:96px; resize:vertical; }
+.username-rental-admin { display: grid; gap: 14px; }
+.username-rental-admin small { display: block; margin-top: 3px; color: #8b98a9; }
+.username-resource-tabs { margin-bottom: 0; }
+.username-resource-tabs button { min-width: 210px; }
+.username-filter-panel { margin-bottom: 0; display: grid; grid-template-columns: minmax(320px, 560px) auto; align-items: end; gap: 12px; }
+.username-filter-panel > label > span { display: block; margin-bottom: 7px; color: #697581; font-size: 12px; }
+.username-table-panel { min-height: 480px; overflow: hidden; }
+.username-table-panel table { min-width: 1180px; }
+.username-table-panel .text-actions { min-width: 100px; }
+.username-table-panel .text-actions button:disabled { cursor: not-allowed; color: #b7c0ca; }
+.username-editor-modal { overflow: hidden; }
+.username-editor-modal .modal-body { max-height: calc(88vh - 76px); overflow-y: auto; }
+.username-package-section { margin-top: 20px; padding-top: 18px; border-top: 1px solid #edf0f3; }
+.username-package-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.username-package-checks label { min-height: 58px; padding: 10px 12px; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; border: 1px solid #e2e8f0; border-radius: 7px; background: #f8fafc; }
+.username-package-checks label:hover { border-color: #a9c9f3; background: #f5f9ff; }
+.username-package-checks input { width: 16px; height: 16px; accent-color: #3b82f6; }
+.username-package-checks label > span { min-width: 0; overflow: hidden; color: #4b5866; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.username-package-checks b { color: #32618b; white-space: nowrap; }
+.username-product-checks { max-height: 230px; overflow-y: auto; }
+.username-product-checks label { grid-template-columns: 16px minmax(0, 1fr); }
+.username-handle-modal { width: 500px; overflow: hidden; }
+.username-handle-modal textarea { min-height: 110px; resize: vertical; }
+.username-order-focused { animation: username-order-highlight 2.4s ease-out; }
 
 @media (max-width: 1200px) {
   .recharge-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
