@@ -50,10 +50,10 @@ test("keeps the prototype scope limited to rental workflows", async () => {
   assert.doesNotMatch(html, /操作日志/);
   assert.doesNotMatch(html, /统计报表/);
   assert.doesNotMatch(html, /<span>号码池管理<\/span>/);
-  assert.doesNotMatch(html, /<span>套餐管理<\/span>/);
+  assert.match(html, /<span>套餐管理<\/span>/);
 });
 
-test("resource management exposes number, verification code order, and package tabs", async () => {
+test("resource management keeps number and verification code order tabs only", async () => {
   const source = await readFile(
     new URL("../app/rental-admin.tsx", import.meta.url),
     "utf8",
@@ -61,13 +61,11 @@ test("resource management exposes number, verification code order, and package t
 
   assert.match(source, /<span>号码池<\/span>/);
   assert.match(source, /<span>收码订单<\/span>/);
-  assert.match(source, /<span>套餐配置<\/span>/);
-  assert.match(source, /type ResourceTab = "numbers" \| "codeOrders" \| "packages"/);
+  assert.doesNotMatch(source.slice(0, source.indexOf("export function PackagesPage")), /<span>套餐配置<\/span>/);
+  assert.match(source, /type ResourceTab = "numbers" \| "codeOrders"/);
   assert.ok(
     source.indexOf("<span>号码池</span>") <
-      source.indexOf("<span>收码订单</span>") &&
-      source.indexOf("<span>收码订单</span>") <
-        source.indexOf("<span>套餐配置</span>"),
+      source.indexOf("<span>收码订单</span>"),
   );
 });
 
@@ -95,17 +93,16 @@ test("number pool UI exposes safe category, lock, and import behavior", async ()
   assert.match(source, /validateNumberDraft/);
 });
 
-test("package UI exposes sortable, inspectable, status-aware number scope", async () => {
+test("package UI is exposed through unified package management", async () => {
   const source = await readFile(
-    new URL("../app/rental-admin.tsx", import.meta.url),
+    new URL("../app/package-management.tsx", import.meta.url),
     "utf8",
   );
 
   assert.match(source, /套餐排序/);
-  assert.match(source, /筛选号码状态/);
-  assert.match(source, /查看号码/);
-  assert.match(source, /停用套餐/);
-  assert.match(source, /启用套餐/);
+  assert.match(source, /号码套餐/);
+  assert.match(source, /用户名套餐/);
+  assert.doesNotMatch(source, /适用号码|适用范围|查看号码|复制/);
 });
 
 test("rental UI exposes working filters and explicit admin action risks", async () => {

@@ -1,7 +1,7 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { PackageCheck, Plus, Search, UserRoundCheck, UsersRound, X } from "lucide-react";
+import { Plus, Search, UserRoundCheck, UsersRound, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   applyUsernamePackageSelection,
@@ -13,7 +13,7 @@ import {
 } from "./username-rental-state.mjs";
 
 type State = any;
-type Tab = "pool" | "orders" | "packages";
+type Tab = "pool" | "orders";
 type Props = {
   state: State;
   setState: any;
@@ -54,7 +54,7 @@ export default function UsernameRentalAdminPage({
 }: Props) {
   const [tab, setTab] = useState<Tab>(focusOrderId === null ? "pool" : "orders");
   const [keyword, setKeyword] = useState("");
-  const [dialog, setDialog] = useState<"product" | "package" | "handle" | "unbind" | null>(null);
+  const [dialog, setDialog] = useState<"product" | "handle" | "unbind" | null>(null);
   const [selected, setSelected] = useState<any>(null);
   const [note, setNote] = useState("");
 
@@ -92,12 +92,6 @@ export default function UsernameRentalAdminPage({
         <span>交付订单</span>
         <b>{state.usernameRentalOrders.length}</b>
         <small>{state.usernameRentalOrders.filter((order: any) => ["WAITING_BIND", "PROCESSING", "UNBIND_REQUIRED"].includes(order.status)).length} 个待处理</small>
-      </button>
-      <button className={tab === "packages" ? "active" : ""} onClick={() => setTab("packages")}>
-        <PackageCheck size={18} />
-        <span>套餐配置</span>
-        <b>{state.usernamePackages.length}</b>
-        <small>{state.usernamePackages.filter((item: any) => item.enabled).length} 个启用</small>
       </button>
     </div>
 
@@ -157,22 +151,6 @@ export default function UsernameRentalAdminPage({
       </table></div>
     </div>}
 
-    {tab === "packages" && <div className="panel table-panel username-table-panel">
-      <div className="table-toolbar">
-        <div><h2>用户名套餐</h2><p>统一维护租期、售价和适用用户名</p></div>
-        <button className="primary-button" onClick={() => { setSelected(null); setDialog("package"); }}><Plus size={15} />新增套餐</button>
-      </div>
-      <div className="table-wrap"><table>
-        <thead><tr><th>排序</th><th>套餐名称</th><th>租期</th><th>售价</th><th>适用范围</th><th>自动匹配</th><th>状态</th><th>操作</th></tr></thead>
-        <tbody>{[...state.usernamePackages].sort((a: any, b: any) => a.sort - b.sort).map((item: any) => <tr key={item.id}>
-          <td><span className="sort-chip">{item.sort}</span></td><td><strong>{item.name}</strong></td><td>{item.durationDays} 天</td><td>{money(item.basePrice)}</td><td>{item.scopeType === "ALL" ? "全部用户名" : `指定 ${item.usernameIds.length} 个`}</td>
-          <td><span className="auto-match-cell"><button aria-label={`新增用户名默认匹配：${item.name}`} aria-pressed={item.autoMatchNewUsernames} disabled={!item.enabled} className={`switch ${item.autoMatchNewUsernames ? "on" : ""}`} onClick={() => setState((current: any) => ({ ...current, usernamePackages: current.usernamePackages.map((row: any) => row.id === item.id ? { ...row, autoMatchNewUsernames: !row.autoMatchNewUsernames } : row) }))}><i /></button><small>{item.autoMatchNewUsernames ? "开启" : "关闭"}</small></span></td>
-          <td><button aria-label={item.enabled ? "停用套餐" : "启用套餐"} className={`switch ${item.enabled ? "on" : ""}`} onClick={() => setState((current: any) => ({ ...current, usernamePackages: current.usernamePackages.map((row: any) => row.id === item.id ? { ...row, enabled: !row.enabled } : row) }))}><i /></button></td>
-          <td><div className="text-actions"><button onClick={() => { setSelected(item); setDialog("package"); }}>编辑</button><button>复制</button></div></td>
-        </tr>)}</tbody>
-      </table></div>
-    </div>}
-
     {dialog === "product" && <ProductDialog item={selected} packages={state.usernamePackages} onClose={() => setDialog(null)} onSave={(form: any) => {
       setState((current: any) => {
         const id = selected?.id ?? Math.max(0, ...current.usernameProducts.map((product: any) => product.id)) + 1;
@@ -181,10 +159,6 @@ export default function UsernameRentalAdminPage({
         return { ...current, usernameProducts: nextProducts, usernamePackages: applyUsernamePackageSelection(current.usernamePackages, id, form.packageIds) };
       });
       setDialog(null); setToast(selected ? "用户名已更新" : "用户名已添加");
-    }} />}
-    {dialog === "package" && <PackageDialog item={selected} products={state.usernameProducts} onClose={() => setDialog(null)} onSave={(form: any) => {
-      setState((current: any) => selected ? { ...current, usernamePackages: current.usernamePackages.map((item: any) => item.id === selected.id ? { ...item, ...form } : item) } : { ...current, usernamePackages: [...current.usernamePackages, { ...form, id: Math.max(0, ...current.usernamePackages.map((item: any) => item.id)) + 1, enabled: true, excludedUsernameIds: [] }] });
-      setDialog(null); setToast(selected ? "套餐已更新" : "套餐已添加");
     }} />}
     {(dialog === "handle" || dialog === "unbind") && selected && <HandleDialog mode={dialog} order={selected} note={note} setNote={setNote} onClose={() => setDialog(null)} onConfirm={() => {
       action((current) => (dialog === "unbind" ? completeUsernameUnbinding(current, selected.id, 1, note, nowIso, "WEB_ADMIN") : completeUsernameBinding(current, selected.id, 1, note, nowIso, "WEB_ADMIN")).business, dialog === "unbind" ? "用户名已解绑" : "用户名已完成绑定");
@@ -205,23 +179,6 @@ function ProductDialog({ item, packages, onClose, onSave }: any) {
       <div className="form-grid"><label><span>用户名</span><input aria-label="用户名商品" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="例如 @app0" /><small>以 @ 开头，支持字母、数字和下划线</small></label><label><span>优先级</span><input aria-label="用户名优先级" type="number" value={priority} onChange={(event) => setPriority(Number(event.target.value))} /><small>数字越小，客户端展示越靠前</small></label></div>
       <div className="username-package-section"><div className="section-label"><strong>适用套餐</strong><span>已选择 {packageIds.length} 个</span></div><div className="username-package-checks">{packages.filter((entry: any) => entry.enabled).map((entry: any) => <label key={entry.id}><input type="checkbox" checked={packageIds.includes(entry.id)} onChange={(event) => setPackageIds((ids: number[]) => event.target.checked ? [...ids, entry.id] : ids.filter((id) => id !== entry.id))} /><span>{entry.name}<small>{entry.durationDays} 天</small></span><b>{money(entry.basePrice)}</b></label>)}</div><small>默认勾选已开启“自动匹配”的套餐，可在此单独调整。</small></div>
       <div className="modal-footer"><button className="plain-button" onClick={onClose}>取消</button><button disabled={!valid || packageIds.length === 0} className="primary-button" onClick={() => onSave({ username, priority, packageIds })}>保存用户名</button></div>
-    </div>
-  </section></div>;
-}
-
-function PackageDialog({ item, products, onClose, onSave }: any) {
-  const [name, setName] = useState(item?.name ?? "");
-  const [days, setDays] = useState(item?.durationDays ?? 30);
-  const [price, setPrice] = useState(item?.basePrice ?? 700);
-  const [scope, setScope] = useState(item?.scopeType ?? "ALL");
-  const [ids, setIds] = useState(item?.usernameIds ?? []);
-  const [auto, setAuto] = useState(item?.id ? item.autoMatchNewUsernames : false);
-  return <div className="overlay modal-overlay"><section className="modal username-editor-modal wide">
-    <header><div><h2>{item ? "编辑用户名套餐" : "新增用户名套餐"}</h2><p>统一维护租期、售价和适用用户名</p></div><button aria-label="关闭弹窗" className="icon-button" onClick={onClose}><X size={18} /></button></header>
-    <div className="modal-body">
-      <div className="form-grid"><label><span>套餐名称</span><input aria-label="用户名套餐名称" value={name} onChange={(event) => setName(event.target.value)} /></label><label><span>租期</span><select value={days} onChange={(event) => setDays(Number(event.target.value))}><option value="30">30天</option><option value="60">60天</option><option value="90">90天</option></select></label><label><span>售价</span><input aria-label="用户名套餐价格" type="number" value={price} onChange={(event) => setPrice(Number(event.target.value))} /></label><label className="auto-match-field"><span><strong>新增用户名默认匹配</strong><small>只影响后续新增用户名</small></span><button type="button" aria-pressed={auto} className={`switch ${auto ? "on" : ""}`} onClick={() => setAuto(!auto)}><i /></button></label></div>
-      <div className="username-package-section"><div className="section-label"><strong>适用范围</strong><span>{scope === "ALL" ? "全部用户名" : `已选 ${ids.length} 个`}</span></div><div className="scope-mode"><button className={scope === "ALL" ? "active" : ""} onClick={() => setScope("ALL")}>全部用户名</button><button className={scope === "SELECTED" ? "active" : ""} onClick={() => setScope("SELECTED")}>指定用户名</button></div>{scope === "SELECTED" && <div className="username-package-checks username-product-checks">{products.map((product: any) => <label key={product.id}><input type="checkbox" checked={ids.includes(product.id)} onChange={(event) => setIds((current: number[]) => event.target.checked ? [...current, product.id] : current.filter((id) => id !== product.id))} /><span>{product.username}<small>{product.category === "FOUR_CHAR" ? "四字用户名" : "OG用户名"}</small></span></label>)}</div>}</div>
-      <div className="modal-footer"><button className="plain-button" onClick={onClose}>取消</button><button disabled={!name.trim() || price <= 0 || (scope === "SELECTED" && ids.length === 0)} className="primary-button" onClick={() => onSave({ name, durationDays: days, basePrice: price, scopeType: scope, usernameIds: scope === "SELECTED" ? ids : [], autoMatchNewUsernames: auto, sort: item?.sort ?? 99 })}>保存套餐</button></div>
     </div>
   </section></div>;
 }

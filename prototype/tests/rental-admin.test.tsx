@@ -4,6 +4,7 @@ import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 
 import RentalAdminPrototype, * as RentalAdminModule from "../app/rental-admin";
+import PackageManagementPage from "../app/package-management";
 import { createPrototypeState } from "../app/prototype-state.mjs";
 import {
   createTelegramClientState,
@@ -279,6 +280,44 @@ test("rental fund reference navigates the parent and opens the exact rental draw
   }
 });
 
+test("package management combines number and username packages behind one sidebar entry", async () => {
+  const harness = await renderRentalAdminWithPersistedState(createPrototypeState());
+  try {
+    await clickButton(harness.renderer.root, "套餐管理");
+    const pageText = textContent(harness.renderer.root);
+    assert.match(pageText, /统一套餐列表/);
+    assert.match(pageText, /号码套餐/);
+    assert.match(pageText, /用户名套餐/);
+    assert.match(pageText, /30天限次（2次）/);
+    assert.match(pageText, /30天用户名租赁/);
+    assert.doesNotMatch(pageText, /适用范围/);
+    assert.doesNotMatch(pageText, /查看号码/);
+
+    const packageRows = harness.renderer.root.findAllByType("tr").filter(
+      (row) => /号码套餐|用户名套餐/.test(textContent(row)),
+    );
+    assert.ok(packageRows.length > 0);
+    packageRows.forEach((row) => {
+      const actions = row.findAllByType("button").filter(
+        (item) => textContent(item).trim().length > 0,
+      );
+      assert.deepEqual(actions.map((item) => textContent(item)), ["编辑"]);
+    });
+
+    await clickButton(harness.renderer.root, "新增套餐");
+    assert.match(textContent(harness.renderer.root), /选择套餐类型/);
+    assert.match(textContent(harness.renderer.root), /号码套餐/);
+    assert.match(textContent(harness.renderer.root), /用户名套餐/);
+
+    await clickButton(harness.renderer.root, "号码套餐");
+    const numberFormText = textContent(harness.renderer.root);
+    assert.match(numberFormText, /新增号码套餐/);
+    assert.doesNotMatch(numberFormText, /适用号码|适用范围/);
+  } finally {
+    await harness.unmountAndRestoreWindow();
+  }
+});
+
 test("new number uses package pricing and saves customized package eligibility", async () => {
   const NumbersPage = RentalAdminModule.NumbersPage;
   assert.equal(typeof NumbersPage, "function");
@@ -423,8 +462,6 @@ test("batch import applies the configured package defaults", async () => {
 });
 
 test("package management changes only future-number auto matching", async () => {
-  const PackagesPage = RentalAdminModule.PackagesPage;
-  assert.equal(typeof PackagesPage, "function");
   const initialState = createPrototypeState();
   let latestState = initialState;
   const originalRelationships = initialState.packages.map(
@@ -438,7 +475,7 @@ test("package management changes only future-number auto matching", async () => 
   function Harness() {
     const [state, setState] = React.useState(initialState);
     latestState = state;
-    return <PackagesPage
+    return <PackageManagementPage
       state={state}
       setState={setState}
       setToast={() => {}}
@@ -474,7 +511,7 @@ test("package management changes only future-number auto matching", async () => 
     (row) => textContent(row).includes("30天无限次"),
   );
   assert.ok(packageRow);
-  const disableSwitch = packageRow.findByProps({ "aria-label": "停用套餐" });
+  const disableSwitch = packageRow.findByProps({ "aria-label": "停用号码套餐" });
   await act(async () => disableSwitch.props.onClick());
   const disabledAutoSwitch = renderer.root.findByProps({
     "aria-label": "新增号码默认匹配：30天无限次",
@@ -488,13 +525,12 @@ test("package management changes only future-number auto matching", async () => 
 });
 
 test("new package form defaults future-number auto matching off", async () => {
-  const PackagesPage = RentalAdminModule.PackagesPage;
   const initialState = createPrototypeState();
 
   let renderer!: TestRenderer.ReactTestRenderer;
   await act(async () => {
     renderer = TestRenderer.create(
-      <PackagesPage
+      <PackageManagementPage
         state={initialState}
         setState={() => {}}
         setToast={() => {}}
@@ -502,6 +538,7 @@ test("new package form defaults future-number auto matching off", async () => {
     );
   });
   await clickButton(renderer.root, "新增套餐");
+  await clickButton(renderer.root, "号码套餐");
 
   const autoSwitch = renderer.root.findByProps({
     "aria-label": "新增号码默认匹配",
@@ -509,7 +546,7 @@ test("new package form defaults future-number auto matching off", async () => {
   assert.equal(autoSwitch.props["aria-pressed"], false);
   assert.match(
     textContent(renderer.root),
-    /只影响后续新增号码，不修改已有号码/,
+    /新增号码会默认勾选该套餐/,
   );
 });
 
